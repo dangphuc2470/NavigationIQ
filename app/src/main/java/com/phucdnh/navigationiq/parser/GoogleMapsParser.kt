@@ -86,28 +86,60 @@ object GoogleMapsParser {
         return clean.ifEmpty { if (title.isNotBlank()) title else text }
     }
 
-    private fun isSystemNotification(title: String, text: String): Boolean {
+    fun isArrivalNotification(title: String?, text: String?): Boolean {
+        return isArrivalText(title) || isArrivalText(text)
+    }
+
+    private fun isSystemNotification(title: String, text: String, subText: String?): Boolean {
         val t = title.lowercase().trim()
         val s = text.lowercase().trim()
-        val isSystemTitle = t == "google maps" || t == "bản đồ" || t.isEmpty()
+        val sub = subText?.lowercase()?.trim() ?: ""
+        val combined = "$t $s"
+
+        // 1. Always filter non-navigation status, road-closure alerts, route previews, and review prompts
+        val nonNavKeywords = listOf(
+            "starting navigation", "đang bắt đầu",
+            "avoiding road closure", "road closure", "avoids road closure",
+            "tránh đường", "đường bị đóng", "đóng đường",
+            "rerouting", "định tuyến lại", "đang tìm đường lại",
+            "searching for gps", "đang tìm gps", "gps signal lost", "mất tín hiệu gps",
+            "faster route", "tuyến đường nhanh hơn",
+            "how was ", "rate your", "share a review", "add a photo", "leave a review",
+            "đánh giá", "chia sẻ đánh giá", "thêm ảnh", "bạn thấy nơi này"
+        )
+        if (nonNavKeywords.any { combined.contains(it) }) {
+            return true
+        }
+
+        // 2. Route summary / preview card (e.g. "Drive 1 hr 11 min (27 km)" / "Arrive 18:56 · ...")
+        val isRouteSummaryTitle = (t.startsWith("drive ") || t.startsWith("walk ") || t.startsWith("ride ") ||
+            t.startsWith("lái xe ") || t.startsWith("đi bộ ")) &&
+            (t.contains("min") || t.contains("hr") || t.contains("phút") || t.contains("giờ")) &&
+            (s.startsWith("arrive ") || s.startsWith("đến lúc "))
+        if (isRouteSummaryTitle) {
+            return true
+        }
+
+        // 3. Generic Maps system titles
+        val isSystemTitle = t == "google maps" || t == "bản đồ" || t == "maps" || t.isEmpty()
         if (isSystemTitle) {
             if (s.contains("gps") || s.contains("chia sẻ") || s.contains("vị trí") ||
                 s.contains("đang tìm") || s.contains("searching") || s.contains("sharing") ||
                 s.contains("đỗ xe") || s.contains("parking") || s.contains("xem trước") ||
-                s.contains("preview") || s.contains("tuyến đường")) {
+                s.contains("preview") || s.contains("tuyến đường") || sub.isEmpty()) {
                 return true
             }
         }
         return false
     }
 
+    private val DISTANCE_PATTERN = Regex("^\\d+(?:[.,]\\d+)?\\s*(?:m|km|ft|mi|yd|м|км)\\.?$", RegexOption.IGNORE_CASE)
+
     private fun isValidDistance(dist: String): Boolean {
-        val d = dist.trim().lowercase()
-        if (d.isEmpty()) return false
-        if (d == "0 m" || d == "0 km" || d == "0") return true
-        val hasDigit = d.any { it.isDigit() }
-        val hasUnit = d.contains("m") || d.contains("km") || d.contains("ft") || d.contains("mi") || d.contains("yd")
-        return hasDigit && hasUnit
+        val d = dist.trim().replace('\u00A0', ' ').replace('\u202F', ' ')
+        if (d.isEmpty() || d.length > 16) return false
+        if (d == "0") return true
+        return DISTANCE_PATTERN.matches(d)
     }
 
     private fun parseCar(values: NotificationValues): NavigationInfo? {
@@ -116,8 +148,8 @@ object GoogleMapsParser {
         val text = values.texts["android-text"] ?: ""
         val subText = values.texts["android-subText"]
 
-        // 0. Filter out non-navigation system notifications (e.g. Searching for GPS, sharing location)
-        if (isSystemNotification(title, text)) {
+        // 0. Filter out non-navigation system notifications (e.g. Searching for GPS, road closures, reviews)
+        if (isSystemNotification(title, text, subText)) {
             return null
         }
 
@@ -136,19 +168,31 @@ object GoogleMapsParser {
             return info
         }
 
-        if (title.isNotEmpty() && subText != null) {
+        if (title.isNotEmpty() && !subText.isNullOrBlank()) {
             parseDistanceSigns(title, info, text)
             parseEtaLengthDuration(subText, info)
             applyProgressInfo(values, info)
-            return info
+            val hasTurnOrTelemetry = info.eta.isNotEmpty() || info.duration.isNotEmpty() ||
+                info.length.isNotEmpty() || isValidDistance(title.split(" · ", " • ", " – ", " - ")[0].trim())
+            return if (hasTurnOrTelemetry) info else null
         }
 
         val mainColumnTitle = getMainColumnTitle(values)
         val mainColumnText = values.texts["notification_main_column-text"]
         if (mainColumnTitle != null && mainColumnText != null && subText != null) {
             if (mainColumnText.isNotEmpty()) {
-                info.distance = mainColumnTitle
-                info.signs = mainColumnText
+                if (isValidDistance(mainColumnTitle)) {
+                    info.distance = mainColumnTitle
+                    info.signs = mainColumnText
+                } else if (isValidDistance(mainColumnText)) {
+                    info.distance = mainColumnText
+                    info.signs = mainColumnTitle
+                } else {
+                    parseDistanceSigns(mainColumnTitle, info, mainColumnText)
+                    if (info.signs == mainColumnTitle.trim() && !mainColumnText.equals(mainColumnTitle, ignoreCase = true)) {
+                        info.signs = "$mainColumnTitle - $mainColumnText"
+                    }
+                }
                 parseEtaLengthDuration(subText, info)
                 applyProgressInfo(values, info)
                 return info

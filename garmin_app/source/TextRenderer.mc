@@ -142,7 +142,7 @@ class TextRenderer {
         unit = trim(unit);
 
         if (num.length() == 0 && unit.length() > 0) {
-            num = unit;
+            num = trim(distStr);
             unit = "";
         }
 

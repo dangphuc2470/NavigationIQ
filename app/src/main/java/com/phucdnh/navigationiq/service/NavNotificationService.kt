@@ -562,15 +562,25 @@ class NavNotificationService : NotificationListenerService() {
                 return
             }
 
+            val chId = notif?.channelId ?: ""
+            val cat = notif?.category ?: ""
+            val tpl = notif?.extras?.getString("android.template")?.substringAfterLast('.') ?: ""
+            val actCnt = notif?.actions?.size ?: 0
+            val isOngoingNav = sbn.isOngoing || ((notif?.flags ?: 0) and android.app.Notification.FLAG_ONGOING_EVENT) != 0
+            if (!isOngoingNav && !GoogleMapsParser.isArrivalNotification(rawTitle, rawText)) {
+                GarminManager.addLog("[MAPS SKIP] ch=$chId | cat=$cat | tpl=$tpl | act=$actCnt | title=\"$rawTitle\" | text=\"$rawText\"")
+                return
+            }
+
             serviceScope.launch {
                 try {
                     val parsedValues = NotificationParser.parse(this@NavNotificationService, sbn)
                     val navInfo = GoogleMapsParser.parse(this@NavNotificationService, parsedValues)
 
                     if (navInfo != null) {
-                        GarminManager.addLog("[MAPS PARSED] signs=\"${navInfo.signs}\" | dist=\"${navInfo.distance}\" | eta=\"${navInfo.eta}\" | arrived=${navInfo.isArrived()} | hasDir=${navInfo.hasDirections()}")
+                        GarminManager.addLog("[MAPS PARSED] ch=$chId | cat=$cat | tpl=$tpl | ongoing=$isOngoingNav | act=$actCnt | signs=\"${navInfo.signs}\" | dist=\"${navInfo.distance}\" | eta=\"${navInfo.eta}\" | arrived=${navInfo.isArrived()} | hasDir=${navInfo.hasDirections()}")
                     } else {
-                        GarminManager.addLog("[MAPS PARSE] parseCar/PT returned null")
+                        GarminManager.addLog("[MAPS PARSE] null | ch=$chId | cat=$cat | tpl=$tpl | ongoing=$isOngoingNav | act=$actCnt | title=\"$rawTitle\" | text=\"$rawText\"")
                     }
 
                     if (navInfo != null && navInfo.hasDirections()) {
