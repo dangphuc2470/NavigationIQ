@@ -118,6 +118,49 @@ class NavNotificationService : NotificationListenerService() {
     private var latestResumeIntent: PendingIntent? = null
     private var autoResumeJob: kotlinx.coroutines.Job? = null
     private var hasWaypointAhead: Boolean = false
+    private var finalApproachTracker: FinalApproachTracker? = null
+    @Volatile
+    private var activeNavInfoForApproach: NavigationInfo? = null
+
+    /* Commented out for future GPS refinement when location permission is enabled
+    private fun getBestRecentLocation(): Location? {
+        lastGpsLocation?.let { return it }
+        try {
+            if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                val lm = locationManager ?: (getSystemService(Context.LOCATION_SERVICE) as? LocationManager)?.also {
+                    locationManager = it
+                }
+                val gpsLoc = lm?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                val passiveLoc = lm?.getLastKnownLocation(LocationManager.PASSIVE_PROVIDER)
+                return when {
+                    gpsLoc != null && passiveLoc != null -> if (gpsLoc.time >= passiveLoc.time) gpsLoc else passiveLoc
+                    gpsLoc != null -> gpsLoc
+                    else -> passiveLoc
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return null
+    }
+    */
+
+    private fun getOrCreateFinalApproachTracker(): FinalApproachTracker {
+        return finalApproachTracker ?: FinalApproachTracker(
+            context = this,
+            scope = serviceScope,
+            onDistanceUpdate = { remainingMeters, _ ->
+                val baseInfo = activeNavInfoForApproach ?: _currentNavigationInfo.value ?: return@FinalApproachTracker
+                val updated = baseInfo.copy(distance = "$remainingMeters m")
+                _currentNavigationInfo.value = updated
+                updateStatusNotification(updated, true)
+                GarminManager.sendNavigationInfo(this@NavNotificationService, updated)
+            },
+            onTerminated = { _ ->
+                activeNavInfoForApproach = null
+            }
+        ).also { finalApproachTracker = it }
+    }
 
     private fun stripAccents(str: String): String {
         val n = java.text.Normalizer.normalize(str, java.text.Normalizer.Form.NFD)
@@ -390,6 +433,8 @@ class NavNotificationService : NotificationListenerService() {
             ACTION_STOP_NAVIGATION -> {
                 Log.i(TAG, "ACTION_STOP_NAVIGATION received")
                 GarminManager.addLog("[ACTION] Navigation ended from notification")
+                finalApproachTracker?.stop("stop_navigation")
+                activeNavInfoForApproach = null
                 stopTripDistanceTracking()
                 totalDistanceMeters = 0.0
                 maxTripDistanceMeters = 0
@@ -404,6 +449,8 @@ class NavNotificationService : NotificationListenerService() {
                 setUserExited(this, true)
                 isConnected = false
                 GarminManager.addLog("[ACTION] App exited from notification")
+                finalApproachTracker?.stop("exit_app")
+                activeNavInfoForApproach = null
                 stopTripDistanceTracking()
                 totalDistanceMeters = 0.0
                 maxTripDistanceMeters = 0
@@ -560,6 +607,8 @@ class NavNotificationService : NotificationListenerService() {
                         }
 
                         if (navInfo.isArrived()) {
+                            finalApproachTracker?.stop("arrived")
+                            activeNavInfoForApproach = null
                             stopTripDistanceTracking()
                             val finalDest = lastKnownDestination.ifEmpty {
                                 lastKnownStreet.ifEmpty {
@@ -601,10 +650,39 @@ class NavNotificationService : NotificationListenerService() {
                                 startDuration = navInfo.duration
                             }
 
-                            _currentNavigationInfo.value = navInfo
-                            updateStatusNotification(navInfo, true)
-                            GarminManager.sendNavigationInfo(this@NavNotificationService, navInfo)
-                            Log.d(TAG, "Dispatched nav update: ${navInfo.distance} -> ${navInfo.signs} (ETA: ${navInfo.eta})")
+                            val distMeters = navInfo.getDistanceMeters()
+                            val tracker = getOrCreateFinalApproachTracker()
+                            val isSameSignWithoutDist = distMeters <= 0 &&
+                                tracker.isActive &&
+                                (navInfo.signs == activeNavInfoForApproach?.signs || navInfo.signs.isEmpty())
+
+                            if (isSameSignWithoutDist) {
+                                Log.d(TAG, "Ignoring distance-less update while FinalApproachTracker is active for ${navInfo.signs}")
+                            } else {
+                                activeNavInfoForApproach = navInfo
+                                tracker.clearCompletedSignIfChanged(distMeters, navInfo.signs)
+                                if (distMeters in 1..FinalApproachTracker.TRIGGER_DISTANCE_METERS) {
+                                    if (tracker.isActive) {
+                                        tracker.updateFromMaps(distMeters, navInfo.signs)
+                                    } else if (!tracker.shouldSuppressRestart(distMeters, navInfo.signs)) {
+                                        _currentNavigationInfo.value = navInfo
+                                        updateStatusNotification(navInfo, true)
+                                        GarminManager.sendNavigationInfo(this@NavNotificationService, navInfo)
+                                        tracker.start(distMeters, navInfo.signs)
+                                    }
+                                } else {
+                                    if (distMeters > FinalApproachTracker.TRIGGER_DISTANCE_METERS) {
+                                        tracker.recordMapsMilestone(distMeters, navInfo.signs)
+                                    }
+                                    if (tracker.isActive) {
+                                        tracker.stop("out_of_range")
+                                    }
+                                    _currentNavigationInfo.value = navInfo
+                                    updateStatusNotification(navInfo, true)
+                                    GarminManager.sendNavigationInfo(this@NavNotificationService, navInfo)
+                                }
+                                Log.d(TAG, "Dispatched nav update: ${navInfo.distance} -> ${navInfo.signs} (ETA: ${navInfo.eta})")
+                            }
                         }
                     }
                 } catch (e: Exception) {
@@ -732,6 +810,8 @@ class NavNotificationService : NotificationListenerService() {
                 GarminManager.sendNavigationEnd(this)
             }
 
+            finalApproachTracker?.stop("notification_removed")
+            activeNavInfoForApproach = null
             stopTripDistanceTracking()
             hasDispatchedArrival = false
             totalDistanceMeters = 0.0
@@ -753,6 +833,8 @@ class NavNotificationService : NotificationListenerService() {
         autoResumeJob?.cancel()
         autoResumeJob = null
         if (instance == this) instance = null
+        finalApproachTracker?.stop("service_destroyed")
+        activeNavInfoForApproach = null
         isConnected = false
         stopTripDistanceTracking()
         try {
