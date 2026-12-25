@@ -62,6 +62,8 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.FormatSize
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Language
@@ -256,10 +258,93 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         NavNotificationService.resumeService(this)
         GarminManager.initSdk(this)
+        if (com.phucdnh.navigationiq.BuildConfig.DEBUG && intent?.getBooleanExtra("seed_demo", false) == true) {
+            seedDebugDemoData(intent)
+        }
         TripHistoryManager.init(this)
         setContent {
             MainScreen()
         }
+    }
+
+    private fun seedDebugDemoData(intent: Intent) {
+        val prefs = getSharedPreferences("navigation_iq_prefs", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val demoTrips = org.json.JSONArray().apply {
+            put(org.json.JSONObject().apply {
+                put("destination", "Landmark 81 SkyView")
+                put("duration", "22m 15s")
+                put("distance", "8.4 km")
+                put("avgSpeed", "22.7 km/h")
+                put("startTime", "18:10")
+                put("endTime", "18:32")
+                put("timestamp", now - 2 * 3600_000L)
+                put("vehicle", "motorbike")
+                put("scenery", "city")
+                put("note", "Evening ride across Saigon Bridge")
+                put("isLocked", true)
+            })
+            put(org.json.JSONObject().apply {
+                put("destination", "Tan Son Nhat Airport")
+                put("duration", "34m 40s")
+                put("distance", "14.2 km")
+                put("avgSpeed", "24.6 km/h")
+                put("startTime", "14:05")
+                put("endTime", "14:40")
+                put("timestamp", now - 26 * 3600_000L)
+                put("vehicle", "car")
+                put("scenery", "city")
+                put("note", "Terminal pickup via Nam Ky Khoi Nghia")
+                put("isLocked", false)
+            })
+            put(org.json.JSONObject().apply {
+                put("destination", "Vung Tau Front Beach")
+                put("duration", "2h 12m")
+                put("distance", "96.5 km")
+                put("avgSpeed", "43.8 km/h")
+                put("startTime", "06:30")
+                put("endTime", "08:42")
+                put("timestamp", now - 3 * 86400_000L)
+                put("vehicle", "motorbike")
+                put("scenery", "beach")
+                put("note", "Coastal highway weekend ride")
+                put("isLocked", true)
+            })
+            put(org.json.JSONObject().apply {
+                put("destination", "Da Lat Pine Forest")
+                put("duration", "48m 10s")
+                put("distance", "18.6 km")
+                put("avgSpeed", "23.2 km/h")
+                put("startTime", "07:15")
+                put("endTime", "08:03")
+                put("timestamp", now - 6 * 86400_000L)
+                put("vehicle", "bicycle")
+                put("scenery", "forest")
+                put("note", "Morning loop through pine hills")
+                put("isLocked", false)
+            })
+            put(org.json.JSONObject().apply {
+                put("destination", "Saigon Riverfront Park")
+                put("duration", "38m 05s")
+                put("distance", "3.2 km")
+                put("avgSpeed", "5.1 km/h")
+                put("startTime", "17:20")
+                put("endTime", "17:58")
+                put("timestamp", now - 9 * 86400_000L)
+                put("vehicle", "walk")
+                put("scenery", "field")
+                put("note", "Sunset walk")
+                put("isLocked", false)
+            })
+        }
+        prefs.edit()
+            .putBoolean("has_seen_tester_invite_v107", true)
+            .putBoolean("trip_history_enabled", true)
+            .putString("trip_history_json", demoTrips.toString())
+            .putBoolean("apple_dark_mode", intent.getBooleanExtra("demo_dark", false))
+            .putString("app_language", "en")
+            .apply()
+        GarminManager.seedDemoWatch()
     }
 
     override fun onResume() {
@@ -278,6 +363,18 @@ fun MainScreen() {
     val sharedPrefs = remember { context.getSharedPreferences("navigation_iq_prefs", Context.MODE_PRIVATE) }
     var isDarkTheme by remember { mutableStateOf(sharedPrefs.getBoolean("apple_dark_mode", false)) }
     val palette = if (isDarkTheme) DarkApplePalette else LightApplePalette
+
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    if (!rootView.isInEditMode) {
+        SideEffect {
+            val window = (rootView.context as? android.app.Activity)?.window
+            if (window != null) {
+                val controller = androidx.core.view.WindowCompat.getInsetsController(window, rootView)
+                controller.isAppearanceLightStatusBars = !isDarkTheme
+                controller.isAppearanceLightNavigationBars = !isDarkTheme
+            }
+        }
+    }
 
     val savedLangCode = remember { sharedPrefs.getString("app_language", "en") ?: "en" }
     var currentLanguage by remember { mutableStateOf(if (savedLangCode == "vi") AppLanguage.VI else AppLanguage.EN) }
@@ -303,7 +400,15 @@ fun MainScreen() {
         )
     }
 
-    var activePage by remember { mutableStateOf(AppPage.DASHBOARD) }
+    val demoInitialPage = remember {
+        val actIntent = (context as? android.app.Activity)?.intent
+        if (com.phucdnh.navigationiq.BuildConfig.DEBUG && actIntent?.getBooleanExtra("seed_demo", false) == true) {
+            AppPage.entries[actIntent.getIntExtra("demo_page", 0).coerceIn(0, AppPage.entries.lastIndex)]
+        } else {
+            AppPage.DASHBOARD
+        }
+    }
+    var activePage by remember { mutableStateOf(demoInitialPage) }
     val pagerState = rememberPagerState(
         initialPage = activePage.ordinal,
         pageCount = { AppPage.entries.size }
@@ -413,12 +518,7 @@ fun MainScreen() {
                                 GarminManager.loadDevices(context)
                                 GarminManager.sendPing()
                             },
-                            onOpenSettings = { navigateToPage(AppPage.SYSTEM) },
-                            onToggleTheme = {
-                                val next = !isDarkTheme
-                                isDarkTheme = next
-                                sharedPrefs.edit().putBoolean("apple_dark_mode", next).apply()
-                            }
+                            onOpenSettings = { navigateToPage(AppPage.SYSTEM) }
                         )
                     }
 
@@ -468,6 +568,12 @@ fun MainScreen() {
                                 sentCount = sentCount,
                                 currentLanguage = currentLanguage,
                                 isVi = isVi,
+                                isDarkTheme = isDarkTheme,
+                                onToggleTheme = {
+                                    val next = !isDarkTheme
+                                    isDarkTheme = next
+                                    sharedPrefs.edit().putBoolean("apple_dark_mode", next).apply()
+                                },
                                 onSelectLanguage = { lang ->
                                     currentLanguage = lang
                                     sharedPrefs.edit().putString("app_language", lang.code).apply()
@@ -699,8 +805,7 @@ fun AppleFloatingHeader(
     isDarkTheme: Boolean,
     isVi: Boolean,
     onRefreshWatch: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onToggleTheme: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
     val palette = LocalApplePalette.current
     var menu by remember { mutableStateOf(false) }
@@ -732,7 +837,6 @@ fun AppleFloatingHeader(
             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                 DropdownMenuItem(text = { Text(if (isVi) "Cài đặt" else "Settings") }, onClick = { menu = false; onOpenSettings() })
                 DropdownMenuItem(text = { Text(if (isVi) "Quét lại đồng hồ" else "Rescan watch") }, onClick = { menu = false; onRefreshWatch() })
-                DropdownMenuItem(text = { Text(if (isVi) "Đổi sáng / tối" else "Toggle light / dark") }, onClick = { menu = false; onToggleTheme() })
             }
         }
     }
@@ -1007,6 +1111,76 @@ fun DashboardPage(
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!isNotificationGranted || !isBatteryOptIgnored) item {
+            Surface(onClick = {
+                if (!isNotificationGranted) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                else requestIgnoreBatteryOptimizations(context)
+            }, color = if (p.isDark) Color(0xFF53331F) else Color(0xFFFFE5D0), shape = RoundedCornerShape(24.dp)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Warning, null, tint = if (p.isDark) Color(0xFFFFB877) else Color(0xFFE7742E), modifier = Modifier.size(26.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(if (!isNotificationGranted) { if (isVi) "Cho phép đọc thông báo" else "Allow notification access" }
+                            else { if (isVi) "Cho phép hoạt động nền" else "Allow background activity" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.textPrimary)
+                        Text(if (!isNotificationGranted) { if (isVi) "Cần quyền đọc thông báo để lấy chỉ đường từ Google Maps." else "Required to capture turn-by-turn directions from Google Maps." }
+                            else { if (isVi) "Giữ kết nối đồng hồ khi tắt màn hình." else "Keep your watch connected in the background." }, fontSize = 11.sp, color = p.textSecondary)
+                    }
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.orange)
+                }
+            }
+        }
+        if (!isInstalledFromPlayStore && !isTesterCardDismissed) item {
+            Surface(
+                onClick = onOpenTesterInvite,
+                color = if (p.isDark) Color(0xFF1E2D24) else Color(0xFFE2F0D9),
+                shape = RoundedCornerShape(20.dp),
+                border = BorderStroke(0.8.dp, p.green.copy(alpha = 0.35f))
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        Modifier.size(38.dp).background(p.green.copy(alpha = 0.16f), Cookie4SidedShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Image(
+                            painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_store),
+                            contentDescription = null,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = if (isVi) "Đã có mặt trên Google Play" else "Now on Google Play",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = p.textPrimary
+                        )
+                        Text(
+                            text = if (isVi) "Cài qua CH Play để nhận cập nhật tự động" else "Install from Play Store for automatic updates",
+                            fontSize = 11.sp,
+                            color = p.textSecondary
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            isTesterCardDismissed = true
+                            sharedPrefs.edit().putBoolean("hide_tester_card", true).apply()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Dismiss",
+                            tint = p.textSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
         if (lastTripSummary != null) item {
             ExpressivePanel {
                 Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1035,77 +1209,6 @@ fun DashboardPage(
                             Text(if (isVi) "TỐC ĐỘ TB" else "AVG SPEED", fontSize = 10.sp, color = p.textSecondary, fontWeight = FontWeight.Bold)
                             Text(lastTripSummary!!.avgSpeed, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.textPrimary)
                         }
-                    }
-                }
-            }
-        }
-        if (!isNotificationGranted || !isBatteryOptIgnored) item {
-            Surface(onClick = {
-                if (!isNotificationGranted) context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                else requestIgnoreBatteryOptimizations(context)
-            }, color = if (p.isDark) Color(0xFF53331F) else Color(0xFFFFE5D0), shape = RoundedCornerShape(24.dp)) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Warning, null, tint = if (p.isDark) Color(0xFFFFB877) else Color(0xFFE7742E), modifier = Modifier.size(26.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(if (!isNotificationGranted) { if (isVi) "Cho phép đọc thông báo" else "Allow notification access" }
-                            else { if (isVi) "Cho phép hoạt động nền" else "Allow background activity" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = p.textPrimary)
-                        Text(if (!isNotificationGranted) { if (isVi) "Cần quyền đọc thông báo để lấy chỉ đường từ Google Maps." else "Required to capture turn-by-turn directions from Google Maps." }
-                            else { if (isVi) "Giữ kết nối đồng hồ khi tắt màn hình." else "Keep your watch connected in the background." }, fontSize = 11.sp, color = p.textSecondary)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = p.orange)
-                }
-            }
-        }
-        if (!isInstalledFromPlayStore && !isTesterCardDismissed) item {
-            Surface(
-                onClick = onOpenTesterInvite,
-                color = if (p.isDark) Color(0xFF1E2D24) else Color(0xFFE2F0D9),
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(0.8.dp, p.green.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    Modifier.fillMaxWidth().padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        Modifier.size(36.dp).background(p.green.copy(alpha = 0.16f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Verified,
-                            contentDescription = null,
-                            tint = p.green,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = if (isVi) "Tham gia thử nghiệm Google Play" else "Join Google Play Testing",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = p.textPrimary
-                        )
-                        Text(
-                            text = if (isVi) "Nhận cập nhật tự động & hỗ trợ duyệt CH Play" else "Get auto-updates & support Play Store release",
-                            fontSize = 11.sp,
-                            color = p.textSecondary
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            isTesterCardDismissed = true
-                            sharedPrefs.edit().putBoolean("hide_tester_card", true).apply()
-                        },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Dismiss",
-                            tint = p.textSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
                     }
                 }
             }
@@ -1218,124 +1321,1008 @@ fun DashboardPage(
         item {
             val isHistoryEnabled by TripHistoryManager.isEnabledFlow.collectAsState()
             val tripHistory by TripHistoryManager.historyFlow.collectAsState()
+            val selectedVehicle by TripHistoryManager.selectedVehicleFlow.collectAsState()
+            val selectedScenery by TripHistoryManager.selectedSceneryFlow.collectAsState()
+            var showDisableHistoryDialog by remember { mutableStateOf(false) }
+            var showConfirmClearDialog by remember { mutableStateOf(false) }
+            val demoTripIdx = remember {
+                val actIntent = (context as? android.app.Activity)?.intent
+                if (com.phucdnh.navigationiq.BuildConfig.DEBUG && actIntent?.getBooleanExtra("seed_demo", false) == true) {
+                    actIntent.getIntExtra("demo_trip_index", -1).takeIf { it >= 0 }
+                } else null
+            }
+            var selectedTripIndex by remember { mutableStateOf<Int?>(demoTripIdx) }
+            var pendingDeleteTripIndex by remember { mutableStateOf<Int?>(null) }
+            var pendingUnlockTripIndex by remember { mutableStateOf<Int?>(null) }
 
-            ExpressivePanel {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .background(p.blue.copy(alpha = 0.14f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.History,
-                                    contentDescription = null,
-                                    tint = p.blue,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Text(
-                                    text = if (isVi) "Lịch sử di chuyển" else "Trip History",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = p.textPrimary
-                                )
-                                Text(
-                                    text = if (isVi) "Lưu cục bộ trên thiết bị" else "Stored locally on device",
-                                    fontSize = 11.sp,
-                                    color = p.textSecondary
-                                )
-                            }
-                        }
-                        if (isHistoryEnabled && tripHistory.isNotEmpty()) {
-                            Surface(
-                                shape = CircleShape,
-                                color = p.pillTrack
-                            ) {
-                                Text(
-                                    text = if (isVi) "${tripHistory.size} chuyến" else "${tripHistory.size} trips",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = p.blue,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
+            val activeDetailTrip = selectedTripIndex?.let { tripHistory.getOrNull(it) }
+            if (activeDetailTrip != null && selectedTripIndex != null) {
+                val idx = selectedTripIndex!!
+                var isEditing by remember(idx) { mutableStateOf(false) }
+                var draftVehicle by remember(idx, activeDetailTrip.vehicle) { mutableStateOf(activeDetailTrip.vehicle) }
+                var draftScenery by remember(idx, activeDetailTrip.scenery) { mutableStateOf(activeDetailTrip.scenery) }
+                var draftNote by remember(idx, activeDetailTrip.note) { mutableStateOf(activeDetailTrip.note) }
+
+                val fullDateStr = remember(activeDetailTrip.timestamp) {
+                    val sdf = java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.getDefault())
+                    sdf.format(java.util.Date(activeDetailTrip.timestamp))
+                }
+                val arrivalFallback = remember(activeDetailTrip.timestamp) {
+                    val sdf = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault())
+                    sdf.format(java.util.Date(activeDetailTrip.timestamp))
+                }
+                val sceneryKeys = listOf("city", "field", "beach", "forest", "mountain")
+                val vehicleOptions = listOf(
+                    "motorbike" to R.drawable.ic_vehicle_motorbike,
+                    "car" to R.drawable.ic_vehicle_car,
+                    "bicycle" to R.drawable.ic_vehicle_bicycle,
+                    "walk" to R.drawable.ic_vehicle_walk
+                )
+
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = {
+                        isEditing = false
+                        selectedTripIndex = null
                     }
-
-                    if (!isHistoryEnabled) {
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = if (isVi)
-                                "Ghi lại thời gian, quãng đường và tốc độ mỗi khi bạn hoàn thành chuyến đi với Google Maps. Mặc định tắt để đảm bảo tính riêng tư."
-                            else
-                                "Records duration, distance, and average speed whenever you arrive with Google Maps. Disabled by default for privacy.",
-                            fontSize = 12.sp,
-                            color = p.textSecondary,
-                            lineHeight = 16.sp
-                        )
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Button(
-                            onClick = { TripHistoryManager.setHistoryEnabled(context, true) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                            shape = CircleShape,
-                            colors = ButtonDefaults.buttonColors(containerColor = p.blue, contentColor = if (p.isDark) p.bg else Color.White)
-                        ) {
-                            Icon(Icons.Default.Check, null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(if (isVi) "Bật lưu lịch sử di chuyển" else "Enable Trip History", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
-                    } else if (tripHistory.isEmpty()) {
-                        Spacer(modifier = Modifier.height(16.dp))
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = p.card,
+                        shadowElevation = 12.dp
+                    ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.DirectionsCar,
-                                contentDescription = null,
-                                tint = p.textSecondary.copy(alpha = 0.5f),
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = activeDetailTrip.destination.ifBlank { if (isVi) "Điểm đến" else "Destination" },
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = p.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = fullDateStr,
+                                        fontSize = 12.sp,
+                                        color = p.textSecondary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Surface(
+                                    onClick = {
+                                        if (activeDetailTrip.isLocked) {
+                                            pendingUnlockTripIndex = idx
+                                        } else {
+                                            TripHistoryManager.setTripLocked(context, idx, true)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = if (activeDetailTrip.isLocked) p.blue.copy(alpha = 0.14f) else p.pillTrack
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = if (activeDetailTrip.isLocked) "Locked" else "Lock",
+                                            tint = if (activeDetailTrip.isLocked) p.blue else p.textSecondary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = if (activeDetailTrip.isLocked) {
+                                                if (isVi) "Đã khóa" else "Locked"
+                                            } else {
+                                                if (isVi) "Khóa" else "Lock"
+                                            },
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (activeDetailTrip.isLocked) p.blue else p.textSecondary
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(168.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(p.pillTrack)
+                                    .border(0.75.dp, p.separator.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                            ) {
+                                val isNight = isNightTrip(activeDetailTrip.timestamp)
+                                TripArtworkThumbnail(
+                                    vehicle = if (isEditing) draftVehicle else activeDetailTrip.vehicle,
+                                    scenery = if (isEditing) draftScenery else activeDetailTrip.scenery,
+                                    isNight = isNight,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+
+                                if (!isEditing) {
+                                    Surface(
+                                        onClick = {
+                                            draftVehicle = activeDetailTrip.vehicle
+                                            draftScenery = activeDetailTrip.scenery
+                                            draftNote = activeDetailTrip.note
+                                            isEditing = true
+                                        },
+                                        shape = CircleShape,
+                                        color = p.card.copy(alpha = 0.92f),
+                                        border = BorderStroke(0.75.dp, p.separator),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Edit,
+                                                contentDescription = if (isVi) "Chỉnh sửa" else "Edit",
+                                                tint = p.blue,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = if (isVi) "Sửa" else "Edit",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = p.blue
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.TopStart)
+                                            .fillMaxWidth()
+                                            .padding(8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = p.card.copy(alpha = 0.92f),
+                                            border = BorderStroke(0.75.dp, p.separator)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 4.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                vehicleOptions.forEach { (key, iconRes) ->
+                                                    val selected = draftVehicle == key
+                                                    Surface(
+                                                        onClick = { draftVehicle = key },
+                                                        shape = CircleShape,
+                                                        color = if (selected) p.blue else Color.Transparent,
+                                                        modifier = Modifier.size(28.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                painter = androidx.compose.ui.res.painterResource(id = iconRes),
+                                                                contentDescription = key,
+                                                                tint = if (selected) (if (p.isDark) p.bg else Color.White) else p.textSecondary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                onClick = {
+                                                    draftVehicle = activeDetailTrip.vehicle
+                                                    draftScenery = activeDetailTrip.scenery
+                                                    isEditing = false
+                                                },
+                                                shape = CircleShape,
+                                                color = p.card.copy(alpha = 0.92f),
+                                                border = BorderStroke(0.75.dp, p.separator)
+                                            ) {
+                                                Text(
+                                                    text = if (isVi) "Hủy" else "Cancel",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = p.textSecondary,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                            Surface(
+                                                onClick = {
+                                                    TripHistoryManager.updateTripStyle(
+                                                        context = context,
+                                                        index = idx,
+                                                        vehicle = draftVehicle,
+                                                        scenery = draftScenery
+                                                    )
+                                                    isEditing = false
+                                                },
+                                                shape = CircleShape,
+                                                color = p.blue
+                                            ) {
+                                                Text(
+                                                    text = if (isVi) "Lưu" else "Save",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (p.isDark) p.bg else Color.White,
+                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(start = 8.dp, bottom = 8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            onClick = {
+                                                val cur = sceneryKeys.indexOf(draftScenery).coerceAtLeast(0)
+                                                draftScenery = sceneryKeys[(cur - 1 + sceneryKeys.size) % sceneryKeys.size]
+                                            },
+                                            shape = CircleShape,
+                                            color = p.card.copy(alpha = 0.92f),
+                                            border = BorderStroke(0.75.dp, p.separator),
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = "<",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = p.blue
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            onClick = {
+                                                val cur = sceneryKeys.indexOf(draftScenery).coerceAtLeast(0)
+                                                draftScenery = sceneryKeys[(cur + 1) % sceneryKeys.size]
+                                            },
+                                            shape = CircleShape,
+                                            color = p.card.copy(alpha = 0.92f),
+                                            border = BorderStroke(0.75.dp, p.separator),
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = ">",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = p.blue
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = p.pillTrack
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isVi) "GIỜ ĐI" else "DEPARTURE",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textSecondary
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = activeDetailTrip.startTime.ifBlank { "--" },
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.textPrimary
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .padding(vertical = 8.dp),
+                                        thickness = 0.75.dp,
+                                        color = p.separator
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isVi) "GIỜ ĐẾN" else "ARRIVAL",
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textSecondary
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = activeDetailTrip.endTime.ifBlank { arrivalFallback },
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.blue
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = p.pillTrack
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Min),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isVi) "THỜI GIAN" else "TIME",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = activeDetailTrip.duration.ifBlank { "--" },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.blue,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .padding(vertical = 8.dp),
+                                        thickness = 0.75.dp,
+                                        color = p.separator
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isVi) "QUÃNG ĐƯỜNG" else "DISTANCE",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = activeDetailTrip.distance.ifBlank { "--" },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.blue,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    VerticalDivider(
+                                        modifier = Modifier
+                                            .fillMaxHeight()
+                                            .padding(vertical = 8.dp),
+                                        thickness = 0.75.dp,
+                                        color = p.separator
+                                    )
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                                    ) {
+                                        Text(
+                                            text = if (isVi) "TỐC ĐỘ TB" else "AVG SPEED",
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = p.textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = activeDetailTrip.avgSpeed.ifBlank { "--" },
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.blue,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = p.pillTrack
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                                ) {
+                                    Text(
+                                        text = if (isVi) "GHI CHÚ" else "NOTE",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = p.textSecondary
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = draftNote,
+                                        onValueChange = {
+                                            draftNote = it
+                                            TripHistoryManager.updateTripNote(context, idx, it)
+                                        },
+                                        textStyle = LocalTextStyle.current.copy(
+                                            fontSize = 13.sp,
+                                            color = p.textPrimary
+                                        ),
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(p.blue),
+                                        maxLines = 4,
+                                        modifier = Modifier.fillMaxWidth(),
+                                        decorationBox = { innerTextField ->
+                                            if (draftNote.isEmpty()) {
+                                                Text(
+                                                    text = if (isVi) "Viết ghi chú cho chuyến đi..." else "Write a note about this trip...",
+                                                    fontSize = 13.sp,
+                                                    color = p.textSecondary.copy(alpha = 0.65f)
+                                                )
+                                            }
+                                            innerTextField()
+                                        }
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                Surface(
+                                    onClick = {
+                                        isEditing = false
+                                        selectedTripIndex = null
+                                    },
+                                    shape = CircleShape,
+                                    color = p.pillTrack
+                                ) {
+                                    Text(
+                                        text = if (isVi) "Đóng" else "Close",
+                                        fontSize = 13.sp,
+                                        color = p.blue,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val deleteTrip = pendingDeleteTripIndex?.let { tripHistory.getOrNull(it) }
+            if (deleteTrip != null && pendingDeleteTripIndex != null) {
+                val delIdx = pendingDeleteTripIndex!!
+                CompactAlertDialog(
+                    onDismissRequest = { pendingDeleteTripIndex = null },
+                    containerColor = p.card,
+                    titleContentColor = p.textPrimary,
+                    textContentColor = p.textSecondary,
+                    title = {
+                        Text(
+                            text = if (isVi) "Xóa chuyến đi?" else "Delete trip?",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        val destName = deleteTrip.destination.ifBlank { if (isVi) "chuyến đi này" else "this trip" }
+                        Text(
+                            text = if (isVi)
+                                "Bạn có chắc muốn xóa \"$destName\" khỏi lịch sử di chuyển không?"
+                            else
+                                "Are you sure you want to remove \"$destName\" from your trip history?"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                TripHistoryManager.deleteTrip(context, delIdx)
+                                if (selectedTripIndex == delIdx) selectedTripIndex = null
+                                pendingDeleteTripIndex = null
+                            }
+                        ) {
                             Text(
-                                text = if (isVi) "Chưa có chuyến đi nào được lưu" else "No trips recorded yet",
+                                text = if (isVi) "Xóa" else "Delete",
+                                color = Color(0xFFD32F2F),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingDeleteTripIndex = null }) {
+                            Text(
+                                text = if (isVi) "Hủy" else "Cancel",
+                                color = p.textSecondary
+                            )
+                        }
+                    }
+                )
+            }
+
+            val unlockTrip = pendingUnlockTripIndex?.let { tripHistory.getOrNull(it) }
+            if (unlockTrip != null && pendingUnlockTripIndex != null) {
+                val unlockIdx = pendingUnlockTripIndex!!
+                CompactAlertDialog(
+                    onDismissRequest = { pendingUnlockTripIndex = null },
+                    containerColor = p.card,
+                    titleContentColor = p.textPrimary,
+                    textContentColor = p.textSecondary,
+                    title = {
+                        Text(
+                            text = if (isVi) "Mở khóa chuyến đi?" else "Unlock trip?",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        val destName = unlockTrip.destination.ifBlank { if (isVi) "chuyến đi này" else "this trip" }
+                        Text(
+                            text = if (isVi)
+                                "Chuyến đi \"$destName\" đang được khóa để tránh xóa nhầm. Bạn có muốn mở khóa để cho phép xóa không?"
+                            else
+                                "\"$destName\" is locked to prevent accidental deletion. Unlock it so it can be deleted?"
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                TripHistoryManager.setTripLocked(context, unlockIdx, false)
+                                pendingUnlockTripIndex = null
+                            }
+                        ) {
+                            Text(
+                                text = if (isVi) "Mở khóa" else "Unlock",
+                                color = p.blue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { pendingUnlockTripIndex = null }) {
+                            Text(
+                                text = if (isVi) "Hủy" else "Cancel",
+                                color = p.textSecondary
+                            )
+                        }
+                    }
+                )
+            }
+
+            if (showDisableHistoryDialog) {
+                androidx.compose.ui.window.Dialog(
+                    onDismissRequest = { showDisableHistoryDialog = false }
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(26.dp),
+                        color = p.card,
+                        shadowElevation = 10.dp
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 22.dp, top = 22.dp, end = 22.dp, bottom = 12.dp)
+                        ) {
+                            Text(
+                                text = if (isVi) "Tùy chọn lịch sử" else "History Options",
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.textPrimary
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = if (isVi)
+                                    "M có thể chỉ tắt ghi lịch sử hoặc xóa vĩnh viễn toàn bộ chuyến đi đã lưu."
+                                else
+                                    "You can choose to just disable recording or permanently clear all saved trip data.",
                                 fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                color = p.textSecondary,
+                                lineHeight = 20.sp
+                            )
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                TextButton(
+                                    onClick = {
+                                        showDisableHistoryDialog = false
+                                        showConfirmClearDialog = true
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (isVi) "Tắt & Xóa dữ liệu" else "Disable & Clear data",
+                                        color = Color(0xFFD32F2F),
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        TripHistoryManager.setHistoryEnabled(context, false)
+                                        showDisableHistoryDialog = false
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (isVi) "Chỉ tắt" else "Just disable",
+                                        color = p.blue,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                                TextButton(onClick = { showDisableHistoryDialog = false }) {
+                                    Text(
+                                        text = if (isVi) "Hủy" else "Cancel",
+                                        color = p.textSecondary,
+                                        fontSize = 14.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (showConfirmClearDialog) {
+                CompactAlertDialog(
+                    onDismissRequest = { showConfirmClearDialog = false },
+                    containerColor = p.card,
+                    titleContentColor = p.textPrimary,
+                    textContentColor = p.textSecondary,
+                    title = {
+                        Text(
+                            text = if (isVi) "Xác nhận xóa toàn bộ dữ liệu?" else "Clear all trip data?",
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Text(
+                            text = if (isVi)
+                                "Toàn bộ lịch sử các chuyến đi sẽ bị xóa vĩnh viễn và tắt tính năng lưu lịch sử. Hành động này không thể hoàn tác."
+                            else
+                                "All recorded trips will be permanently deleted and trip history will be disabled. This action cannot be undone."
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                TripHistoryManager.clearHistory(context)
+                                TripHistoryManager.setHistoryEnabled(context, false)
+                                showConfirmClearDialog = false
+                            }
+                        ) {
+                            Text(
+                                text = if (isVi) "Xóa vĩnh viễn" else "Clear permanently",
+                                color = Color(0xFFD32F2F),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showConfirmClearDialog = false }) {
+                            Text(
+                                text = if (isVi) "Hủy" else "Cancel",
+                                color = p.textSecondary
+                            )
+                        }
+                    }
+                )
+            }
+
+            if (!isHistoryEnabled && tripHistory.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(p.card)
+                ) {
+                    Image(
+                        painter = androidx.compose.ui.res.painterResource(id = R.drawable.bg_trip_history_roadscape),
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        alignment = Alignment.BottomCenter,
+                        alpha = if (p.isDark) 0.16f else 0.92f,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    androidx.compose.foundation.Canvas(
+                        modifier = Modifier.matchParentSize()
+                    ) {
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                                0.0f to p.card.copy(alpha = if (p.isDark) 0.90f else 0.88f),
+                                0.28f to p.card.copy(alpha = if (p.isDark) 0.72f else 0.68f),
+                                0.48f to Color.Transparent
+                            )
+                        )
+                        drawRect(
+                            brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                                0.0f to p.card.copy(alpha = if (p.isDark) 0.86f else 0.78f),
+                                0.55f to p.card.copy(alpha = if (p.isDark) 0.42f else 0.36f),
+                                1.0f to Color.Transparent,
+                                center = androidx.compose.ui.geometry.Offset(size.width * 0.80f, size.height * 0.88f),
+                                radius = size.width * 0.28f
+                            )
+                        )
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 244.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Text(
+                                text = if (isVi) "Lịch sử di chuyển" else "Trip History",
+                                fontSize = 23.sp,
+                                fontWeight = FontWeight.ExtraBold,
                                 color = p.textPrimary
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = if (isVi)
-                                    "Khi bạn dẫn đường với Google Maps và đến nơi, tóm tắt chuyến đi sẽ tự động xuất hiện tại đây."
+                                    "Lưu thời gian, quãng đường và tốc độ cục bộ sau mỗi chuyến đi."
                                 else
-                                    "When you navigate with Google Maps and arrive, your trip summary will automatically appear here.",
+                                    "Save duration, distance, and speed locally after each trip.",
                                 fontSize = 12.sp,
                                 color = p.textSecondary,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 16.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp)
+                                textAlign = TextAlign.Start,
+                                lineHeight = 16.sp
                             )
                         }
-                    } else {
-                        Spacer(modifier = Modifier.height(14.dp))
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterEnd
+                        ) {
+                            Button(
+                                onClick = { TripHistoryManager.setHistoryEnabled(context, true) },
+                                modifier = Modifier
+                                    .widthIn(min = 148.dp)
+                                    .heightIn(min = 42.dp),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = p.blue,
+                                    contentColor = if (p.isDark) p.bg else Color.White
+                                )
+                            ) {
+                                Icon(Icons.Default.History, null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = if (isVi) "Bật" else "Enable",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if (tripHistory.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(p.card)
+                ) {
+                    Image(
+                        painter = androidx.compose.ui.res.painterResource(id = sceneryDrawableRes(selectedScenery)),
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        alpha = if (p.isDark) 0.14f else 0.72f,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 230.dp)
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isVi) "Lịch sử di chuyển" else "Trip History",
+                                    fontSize = 23.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = p.textPrimary
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (isVi) "Lưu cục bộ trên thiết bị" else "Stored locally on device",
+                                    fontSize = 12.sp,
+                                    color = p.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = { showDisableHistoryDialog = true },
+                                shape = CircleShape,
+                                color = p.pillTrack.copy(alpha = 0.92f)
+                            ) {
+                                Text(
+                                    text = if (isVi) "Tắt" else "Disable",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = p.textSecondary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 18.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = p.card.copy(alpha = 0.84f)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        text = if (isVi) "Chưa có chuyến đi nào" else "No trips recorded yet",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = p.textPrimary,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (isVi)
+                                            "Hoàn thành dẫn đường trên Google Maps để tự động lưu tại đây."
+                                        else
+                                            "Complete a Google Maps route to automatically save it here.",
+                                        fontSize = 12.sp,
+                                        color = p.textSecondary,
+                                        textAlign = TextAlign.Center,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                }
+            } else {
+                ExpressivePanel {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (isVi) "Lịch sử di chuyển" else "Trip History",
+                                        fontSize = 23.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = p.textPrimary
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .defaultMinSize(minWidth = 26.dp, minHeight = 26.dp)
+                                            .background(p.pillTrack, CircleShape)
+                                            .padding(horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "${tripHistory.size}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = p.blue
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = if (!isHistoryEnabled) {
+                                        if (isVi) "Đã tạm dừng ghi chuyến đi mới" else "Recording paused"
+                                    } else {
+                                        if (isVi) "Lưu cục bộ trên thiết bị" else "Stored locally on device"
+                                    },
+                                    fontSize = 13.sp,
+                                    color = p.textSecondary
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = {
+                                    if (isHistoryEnabled) {
+                                        showDisableHistoryDialog = true
+                                    } else {
+                                        TripHistoryManager.setHistoryEnabled(context, true)
+                                    }
+                                },
+                                shape = CircleShape,
+                                color = if (isHistoryEnabled) p.card.copy(alpha = 0.88f) else p.blue
+                            ) {
+                                Text(
+                                    text = if (isHistoryEnabled) {
+                                        if (isVi) "Tắt" else "Disable"
+                                    } else {
+                                        if (isVi) "Bật" else "Enable"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isHistoryEnabled) FontWeight.SemiBold else FontWeight.Bold,
+                                    color = if (isHistoryEnabled) p.textSecondary else if (p.isDark) p.bg else Color.White,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
                         tripHistory.forEachIndexed { index, trip ->
                             if (index > 0) {
                                 HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    modifier = Modifier.padding(vertical = 5.dp),
                                     color = p.separator,
                                     thickness = 0.5.dp
                                 )
@@ -1343,7 +2330,14 @@ fun DashboardPage(
                             TripHistoryItemRow(
                                 trip = trip,
                                 isVi = isVi,
-                                onDelete = { TripHistoryManager.deleteTrip(context, index) }
+                                onClick = { selectedTripIndex = index },
+                                onDelete = {
+                                    if (trip.isLocked) {
+                                        pendingUnlockTripIndex = index
+                                    } else {
+                                        pendingDeleteTripIndex = index
+                                    }
+                                }
                             )
                         }
                     }
@@ -1354,9 +2348,166 @@ fun DashboardPage(
 }
 
 @Composable
+private fun TripHistoryIllustration(modifier: Modifier = Modifier) {
+    val p = LocalApplePalette.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(p.pillTrack),
+        contentAlignment = Alignment.Center
+    ) {
+        androidx.compose.foundation.Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+
+            // Secondary ambient contour anchored to container edges
+            val contour = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, h * 0.72f)
+                cubicTo(w * 0.35f, h * 0.55f, w * 0.58f, h * 0.92f, w, h * 0.62f)
+                lineTo(w, h)
+                lineTo(0f, h)
+                close()
+            }
+            drawPath(contour, color = p.blue.copy(alpha = 0.12f))
+
+            // Route path from bottom-left to top-right
+            val routePath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.24f, h * 0.74f)
+                cubicTo(
+                    w * 0.22f, h * 0.44f,
+                    w * 0.76f, h * 0.56f,
+                    w * 0.74f, h * 0.28f
+                )
+            }
+            drawPath(
+                path = routePath,
+                color = p.blue,
+                style = androidx.compose.ui.graphics.drawscope.Stroke(
+                    width = w * 0.065f,
+                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+                        floatArrayOf(w * 0.11f, w * 0.08f),
+                        0f
+                    )
+                )
+            )
+
+            // Start node (bottom-left)
+            val startCenter = androidx.compose.ui.geometry.Offset(w * 0.24f, h * 0.74f)
+            drawCircle(
+                color = p.green.copy(alpha = 0.22f),
+                radius = w * 0.13f,
+                center = startCenter
+            )
+            drawCircle(
+                color = p.green,
+                radius = w * 0.075f,
+                center = startCenter
+            )
+
+            // Destination pin (top-right)
+            val endCenter = androidx.compose.ui.geometry.Offset(w * 0.74f, h * 0.28f)
+            drawCircle(
+                color = p.blue.copy(alpha = 0.20f),
+                radius = w * 0.15f,
+                center = endCenter
+            )
+            drawCircle(
+                color = p.blue,
+                radius = w * 0.095f,
+                center = endCenter
+            )
+            drawCircle(
+                color = p.card,
+                radius = w * 0.04f,
+                center = endCenter
+            )
+        }
+    }
+}
+
+private fun isNightTrip(timestamp: Long): Boolean {
+    val cal = java.util.Calendar.getInstance()
+    cal.timeInMillis = timestamp
+    val hour = cal.get(java.util.Calendar.HOUR_OF_DAY)
+    val minute = cal.get(java.util.Calendar.MINUTE)
+    val minutesFromMidnight = hour * 60 + minute
+    // Night is defined from 18:00 (1080 min) to 05:30 (330 min)
+    return minutesFromMidnight >= 1080 || minutesFromMidnight < 330
+}
+
+@Composable
+private fun TripArtworkThumbnail(
+    vehicle: String,
+    scenery: String,
+    modifier: Modifier = Modifier,
+    isNight: Boolean = false
+) {
+    val p = LocalApplePalette.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.card)
+    ) {
+        Image(
+            painter = androidx.compose.ui.res.painterResource(id = sceneryDrawableRes(scenery, isNight)),
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            alpha = if (p.isDark) (if (isNight) 0.85f else 0.58f) else 0.96f,
+            modifier = Modifier.matchParentSize()
+        )
+        Image(
+            painter = androidx.compose.ui.res.painterResource(id = vehicleDrawableRes(vehicle, isNight)),
+            contentDescription = null,
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(0.68f)
+                .fillMaxHeight(0.50f)
+                .padding(bottom = 6.dp)
+        )
+    }
+}
+
+private fun sceneryDrawableRes(scenery: String, isNight: Boolean = false): Int = if (isNight) {
+    when (scenery) {
+        "field" -> R.drawable.bg_scenery_field_night
+        "beach" -> R.drawable.bg_scenery_beach_night
+        "forest" -> R.drawable.bg_scenery_forest_night
+        "mountain" -> R.drawable.bg_scenery_mountain_night
+        else -> R.drawable.bg_scenery_city_night
+    }
+} else {
+    when (scenery) {
+        "field" -> R.drawable.bg_scenery_field
+        "beach" -> R.drawable.bg_scenery_beach
+        "forest" -> R.drawable.bg_scenery_forest
+        "mountain" -> R.drawable.bg_scenery_mountain
+        else -> R.drawable.bg_scenery_city
+    }
+}
+
+private fun vehicleDrawableRes(vehicle: String, isNight: Boolean = false): Int = if (isNight) {
+    when (vehicle) {
+        "car" -> R.drawable.ic_vehicle_car_night
+        "bicycle" -> R.drawable.ic_vehicle_bicycle_night
+        "walk" -> R.drawable.ic_vehicle_walk_night
+        else -> R.drawable.ic_vehicle_motorbike_night
+    }
+} else {
+    when (vehicle) {
+        "car" -> R.drawable.ic_vehicle_car
+        "bicycle" -> R.drawable.ic_vehicle_bicycle
+        "walk" -> R.drawable.ic_vehicle_walk
+        else -> R.drawable.ic_vehicle_motorbike
+    }
+}
+
+@Composable
 private fun TripHistoryItemRow(
     trip: com.phucdnh.navigationiq.model.TripSummary,
     isVi: Boolean,
+    onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
     val p = LocalApplePalette.current
@@ -1365,123 +2516,183 @@ private fun TripHistoryItemRow(
         sdf.format(java.util.Date(trip.timestamp))
     }
 
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp)
+            .heightIn(min = 86.dp)
+            .height(IntrinsicSize.Min),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val isNight = isNightTrip(trip.timestamp)
+        TripArtworkThumbnail(
+            vehicle = trip.vehicle,
+            scenery = trip.scenery,
+            isNight = isNight,
+            modifier = Modifier
+                .weight(0.35f)
+                .fillMaxHeight()
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(
+            modifier = Modifier
+                .weight(0.65f)
+                .fillMaxHeight(),
+            verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .background(p.green.copy(alpha = 0.16f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = null,
-                        tint = p.green,
-                        modifier = Modifier.size(15.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = trip.destination.ifBlank { if (isVi) "Điểm đến" else "Destination" },
-                        fontSize = 15.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = p.textPrimary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        lineHeight = 16.sp
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = dateStr,
                         fontSize = 11.sp,
-                        color = p.textSecondary
+                        color = p.textSecondary,
+                        maxLines = 1,
+                        lineHeight = 13.sp
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier.size(20.dp)
+                ) {
+                    Icon(
+                        imageVector = if (trip.isLocked) Icons.Default.Lock else Icons.Default.Close,
+                        contentDescription = if (trip.isLocked) "Locked" else "Delete",
+                        tint = if (trip.isLocked) p.blue else p.textSecondary,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
-            IconButton(
-                onClick = onDelete,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Delete",
-                    tint = p.textSecondary,
-                    modifier = Modifier.size(16.dp)
+
+            Spacer(modifier = Modifier.height(5.dp))
+
+            val currentDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = currentDensity.density,
+                    fontScale = currentDensity.fontScale.coerceAtMost(1.18f)
                 )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                color = p.pillTrack
             ) {
-                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                    Text(
-                        text = if (isVi) "THỜI GIAN" else "TIME",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.textSecondary
-                    )
-                    Text(
-                        text = trip.duration.ifBlank { "--" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.blue
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                color = p.pillTrack
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                    Text(
-                        text = if (isVi) "QUÃNG ĐƯỜNG" else "DISTANCE",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.textSecondary
-                    )
-                    Text(
-                        text = trip.distance.ifBlank { "--" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.textPrimary
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(10.dp),
-                color = p.pillTrack
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-                    Text(
-                        text = if (isVi) "TỐC ĐỘ TB" else "AVG SPEED",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.textSecondary
-                    )
-                    Text(
-                        text = trip.avgSpeed.ifBlank { "--" },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = p.textPrimary
-                    )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = p.pillTrack
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (isVi) "THỜI GIAN" else "TIME",
+                                fontSize = 9.sp,
+                                letterSpacing = (-0.2).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = trip.duration.ifBlank { "--" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.blue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        VerticalDivider(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(vertical = 6.dp),
+                            thickness = 0.75.dp,
+                            color = p.separator
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (isVi) "QUÃNG ĐƯỜNG" else "DISTANCE",
+                                fontSize = 9.sp,
+                                letterSpacing = (-0.2).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = trip.distance.ifBlank { "--" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.blue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 14.sp
+                            )
+                        }
+                        VerticalDivider(
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(vertical = 6.dp),
+                            thickness = 0.75.dp,
+                            color = p.separator
+                        )
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 7.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (isVi) "TỐC ĐỘ TB" else "AVG SPEED",
+                                fontSize = 9.sp,
+                                letterSpacing = (-0.2).sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = p.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 11.sp
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = trip.avgSpeed.ifBlank { "--" },
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = p.blue,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1493,6 +2704,18 @@ private val WatchBadgeShape = GenericShape { size, _ ->
     for (i in 0..120) {
         val angle = i * 2 * Math.PI / 120
         val radius = 0.46f + 0.035f * kotlin.math.cos(6 * angle).toFloat()
+        val x = cx + size.width * radius * kotlin.math.cos(angle).toFloat()
+        val y = cy + size.height * radius * kotlin.math.sin(angle).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+private val Cookie4SidedShape = GenericShape { size, _ ->
+    val cx = size.width / 2; val cy = size.height / 2
+    for (i in 0..120) {
+        val angle = i * 2 * Math.PI / 120
+        val radius = 0.44f + 0.055f * kotlin.math.cos(4 * angle).toFloat()
         val x = cx + size.width * radius * kotlin.math.cos(angle).toFloat()
         val y = cy + size.height * radius * kotlin.math.sin(angle).toFloat()
         if (i == 0) moveTo(x, y) else lineTo(x, y)
@@ -1701,17 +2924,18 @@ fun WatchAppearanceCard(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(palette.pillTrack, shape = RoundedCornerShape(10.dp))
+                        .background(palette.pillTrack, shape = CircleShape)
                         .padding(3.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     WatchLayoutProfile.entries.forEach { profile ->
                         val isSelected = (selectedProfileId == profile.id)
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
+                            shape = CircleShape,
                             color = if (isSelected) palette.pillThumb else Color.Transparent,
                             modifier = Modifier
                                 .weight(1f)
+                                .clip(CircleShape)
                                 .clickable {
                                     selectedProfileId = profile.id
                                     sharedPrefs.edit().putInt("watch_layout_profile", profile.id).apply()
@@ -2229,7 +3453,7 @@ fun WatchAppearanceCard(
                     syncStatusText = if (isVi) "Không thể kết nối đồng hồ hoặc ứng dụng trên đồng hồ chưa mở" else "Unable to connect to watch or watch app is closed"
                 }
             },
-            shape = RoundedCornerShape(14.dp),
+            shape = CircleShape,
             colors = ButtonDefaults.buttonColors(containerColor = palette.blue),
             modifier = Modifier
                 .fillMaxWidth()
@@ -2275,6 +3499,8 @@ fun SystemSettingsPage(
     sentCount: Int,
     currentLanguage: AppLanguage,
     isVi: Boolean,
+    isDarkTheme: Boolean = false,
+    onToggleTheme: () -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit,
     onTriggerUpdate: (AppUpdateInfo) -> Unit = {},
     isInstalledFromPlayStore: Boolean = false,
@@ -2284,6 +3510,63 @@ fun SystemSettingsPage(
     val context = LocalContext.current
     val palette = LocalApplePalette.current
     val selectedChannel by GarminManager.selectedChannelFlow.collectAsState()
+    val settingsPrefs = remember {
+        context.getSharedPreferences("navigation_iq_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var showDevSettings by remember {
+        mutableStateOf(settingsPrefs.getBoolean("show_dev_settings", false))
+    }
+    var showConfirmClearHistory by remember { mutableStateOf(false) }
+
+    if (showConfirmClearHistory) {
+        CompactAlertDialog(
+            onDismissRequest = { showConfirmClearHistory = false },
+            containerColor = palette.card,
+            titleContentColor = palette.textPrimary,
+            textContentColor = palette.textSecondary,
+            title = {
+                Text(
+                    text = if (isVi) "Xóa toàn bộ lịch sử?" else "Clear all trip history?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isVi)
+                        "Toàn bộ chuyến đi đã lưu sẽ bị xóa vĩnh viễn khỏi thiết bị."
+                    else
+                        "All saved trips will be permanently deleted from this device."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        TripHistoryManager.clearHistory(context)
+                        showConfirmClearHistory = false
+                        android.widget.Toast.makeText(
+                            context,
+                            if (isVi) "Đã xóa toàn bộ lịch sử chuyến đi" else "Trip history cleared",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                ) {
+                    Text(
+                        text = if (isVi) "Xóa" else "Clear",
+                        color = Color(0xFFD32F2F),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showConfirmClearHistory = false }) {
+                    Text(
+                        text = if (isVi) "Hủy" else "Cancel",
+                        color = palette.textSecondary
+                    )
+                }
+            }
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -2292,197 +3575,11 @@ fun SystemSettingsPage(
         contentPadding = PaddingValues(top = 6.dp, bottom = 112.dp, start = 16.dp, end = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // Top Banner: Google Play Closed Testing Program (Only for APK / non-PlayStore installs)
-        if (!isInstalledFromPlayStore) item {
-            Surface(
-                onClick = onOpenTesterInvite,
-                color = if (palette.isDark) Color(0xFF1E2D24) else Color(0xFFE2F0D9),
-                shape = RoundedCornerShape(22.dp),
-                border = BorderStroke(0.8.dp, palette.green.copy(alpha = 0.35f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .background(palette.green.copy(alpha = 0.16f), CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Science,
-                            contentDescription = null,
-                            tint = palette.green,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isVi) "Tham gia thử nghiệm Google Play" else "Join Google Play Testing",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.textPrimary
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = if (isVi) "Nhận cập nhật tự động & hỗ trợ duyệt CH Play" else "Get auto-updates & support Play Store release",
-                            fontSize = 11.sp,
-                            color = palette.textSecondary,
-                            lineHeight = 15.sp
-                        )
-                    }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = palette.green,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
-
-        // Section 1: Garmin Connect IQ
+        // Section 1: Garmin Watch
         item {
-            AppleSectionHeader(title = if (isVi) "THIẾT BỊ GARMIN & CONNECT IQ SDK" else "GARMIN DEVICE & CONNECT IQ SDK")
+            AppleSectionHeader(title = if (isVi) "ĐỒNG HỒ GARMIN" else "GARMIN WATCH")
             AppleFlatCard {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    AppleSettingsRow(
-                        icon = Icons.Default.Watch,
-                        iconTint = palette.blue,
-                        title = watchName ?: if (isVi) "Chưa phát hiện đồng hồ" else "No watch detected",
-                        subtitle = if (isHeartbeatLive) {
-                            if (isVi) "Trực tuyến • Đã truyền $sentCount gói tin" else "Online • Transmitted $sentCount packets"
-                        } else if (isWatchFound) {
-                            if (isVi) "Đã ghép đôi trong Garmin Connect" else "Paired in Garmin Connect"
-                        } else {
-                            if (isVi) "Kiểm tra Bluetooth và ứng dụng Garmin Connect" else "Check Bluetooth and Garmin Connect app"
-                        },
-                        badgeText = if (isHeartbeatLive) "LIVE" else if (isWatchFound) "PAIRED" else "OFFLINE",
-                        badgeColor = if (isHeartbeatLive) palette.green else if (isWatchFound) palette.blue else palette.orange
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-
-                    AppleSettingsRow(
-                        icon = Icons.Default.Download,
-                        iconTint = palette.green,
-                        title = if (isVi) "Cài đặt ứng dụng trên đồng hồ" else "Install Garmin Watch App",
-                        subtitle = if (isVi) "Mở Connect IQ Store để tải Navigation IQ" else "Download Navigation IQ from Connect IQ Store",
-                        showChevron = true,
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GarminManager.GARMIN_STORE_URL))
-                            context.startActivity(intent)
-                        }
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-
-                    AppleSettingsRow(
-                        icon = Icons.Default.RestartAlt,
-                        iconTint = palette.orange,
-                        title = if (isVi) "Khôi phục kết nối đồng hồ" else "Recover Watch Connection",
-                        subtitle = if (isVi) "Xóa dữ liệu kẹt và khởi động lại toàn bộ phiên kết nối" else "Clear stuck data and restart full connection session",
-                        showChevron = true,
-                        onClick = {
-                            android.widget.Toast.makeText(context, if (isVi) "Đang khôi phục kết nối..." else "Recovering connection...", android.widget.Toast.LENGTH_SHORT).show()
-                            GarminManager.recoverConnection(context) {
-                                (context as? android.app.Activity)?.runOnUiThread {
-                                    android.widget.Toast.makeText(context, if (isVi) "Đã khôi phục kết nối thành công!" else "Connection recovered successfully!", android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }
-                        }
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-
-                    // Watch App Target Channel Selector (Release vs Beta)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .background((if (selectedChannel == GarminManager.WatchAppChannel.BETA) palette.orange else palette.blue).copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Tune,
-                                    contentDescription = null,
-                                    tint = if (selectedChannel == GarminManager.WatchAppChannel.BETA) palette.orange else palette.blue,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.padding(end = 8.dp)) {
-                                Text(
-                                    text = if (isVi) "Kênh ứng dụng trên đồng hồ" else "Watch App Channel",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary
-                                )
-                                Spacer(modifier = Modifier.height(1.dp))
-                                Text(
-                                    text = if (selectedChannel == GarminManager.WatchAppChannel.BETA) {
-                                        if (isVi) "Bản thử nghiệm (Beta) • ${GarminManager.NAVIQ_BETA_APP_ID.take(8)}..."
-                                        else "Beta Edition • ${GarminManager.NAVIQ_BETA_APP_ID.take(8)}..."
-                                    } else {
-                                        if (isVi) "Bản chính thức (Release) • ${GarminManager.NAVIQ_APP_ID.take(8)}..."
-                                        else "Official Release • ${GarminManager.NAVIQ_APP_ID.take(8)}..."
-                                    },
-                                    fontSize = 12.sp,
-                                    color = palette.textSecondary
-                                )
-                            }
-                        }
-
-                        // Pill selector: Release vs Beta
-                        Row(
-                            modifier = Modifier
-                                .background(palette.pillTrack, RoundedCornerShape(10.dp))
-                                .padding(2.dp)
-                        ) {
-                            GarminManager.WatchAppChannel.entries.forEach { ch ->
-                                val isSelected = selectedChannel == ch
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelected) palette.pillThumb else Color.Transparent,
-                                    modifier = Modifier.clickable {
-                                        if (!isSelected) {
-                                            GarminManager.setWatchAppChannel(context, ch)
-                                            android.widget.Toast.makeText(
-                                                context,
-                                                if (isVi) "Đã chọn kênh: ${ch.label}" else "Selected: ${ch.label}",
-                                                android.widget.Toast.LENGTH_SHORT
-                                            ).show()
-                                        }
-                                    }
-                                ) {
-                                    Text(
-                                        text = ch.label,
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-
                     // Watch Activity Session Mode Switcher Row
                     val isActivityRecording by GarminManager.isActivityRecordingFlow.collectAsState()
                     Row(
@@ -2499,20 +3596,20 @@ fun SystemSettingsPage(
                             Box(
                                 modifier = Modifier
                                     .size(32.dp)
-                                    .background((if (isActivityRecording) palette.orange else palette.green).copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
+                                    .background(palette.green.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DirectionsRun,
                                     contentDescription = null,
-                                    tint = if (isActivityRecording) palette.orange else palette.green,
+                                    tint = palette.green,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.padding(end = 8.dp)) {
                                 Text(
-                                    text = if (isVi) "Chế độ tập luyện đắm chìm (Immersive)" else "Immersive Workout Mode",
+                                    text = if (isVi) "Chế độ đắm chìm (Immersive)" else "Immersive Workout Mode",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = palette.textPrimary
@@ -2520,11 +3617,9 @@ fun SystemSettingsPage(
                                 Spacer(modifier = Modifier.height(1.dp))
                                 Text(
                                     text = if (isActivityRecording) {
-                                        if (isVi) "Đang bật • Giữ màn hình luôn sáng và tin nhắn không che toàn màn hình (Tốn pin)"
-                                        else "Enabled • Keeps screen awake and prevents full-screen notification popups (High battery)"
+                                        if (isVi) "Đang bật • Giữ màn hình sáng, tốn pin hơn" else "On • Keeps screen awake (higher battery)"
                                     } else {
-                                        if (isVi) "Đang tắt (Tiết kiệm pin) • Chế độ thông thường, tối ưu pin tối đa"
-                                        else "Disabled (Battery Save) • Standard mode, maximizes battery life"
+                                        if (isVi) "Đang tắt • Tối ưu pin mặc định" else "Off • Standard battery optimization"
                                     },
                                     fontSize = 12.sp,
                                     color = palette.textSecondary
@@ -2532,57 +3627,69 @@ fun SystemSettingsPage(
                             }
                         }
 
-                        // Pill selector: Tắt (Tiết kiệm) vs Bật (Activity)
-                        Row(
-                            modifier = Modifier
-                                .background(palette.pillTrack, RoundedCornerShape(10.dp))
-                                .padding(2.dp)
-                        ) {
-                            // Option 1: Off (Battery Save)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (!isActivityRecording) palette.pillThumb else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    if (isActivityRecording) {
-                                        GarminManager.setActivityRecording(context, false)
-                                    }
+                        Switch(
+                            checked = isActivityRecording,
+                            onCheckedChange = { enabled ->
+                                GarminManager.setActivityRecording(context, enabled)
+                            },
+                            thumbContent = if (isActivityRecording) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                                    )
                                 }
-                            ) {
-                                Text(
-                                    text = if (isVi) "Tắt" else "Off",
-                                    fontSize = 11.sp,
-                                    fontWeight = if (!isActivityRecording) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (!isActivityRecording) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            // Option 2: On (Activity)
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isActivityRecording) palette.pillThumb else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    if (!isActivityRecording) {
-                                        GarminManager.setActivityRecording(context, true)
-                                    }
+                            } else null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = palette.green,
+                                checkedIconColor = palette.green,
+                                uncheckedThumbColor = palette.textSecondary,
+                                uncheckedTrackColor = palette.pillTrack,
+                                uncheckedBorderColor = Color.Transparent
+                            )
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+
+                    AppleSettingsRow(
+                        icon = Icons.Default.RestartAlt,
+                        iconTint = palette.orange,
+                        title = if (isVi) "Khôi phục kết nối đồng hồ" else "Recover Watch Connection",
+                        subtitle = if (isVi) "Xóa bộ đệm kẹt và kết nối lại phiên" else "Clear stuck cache and restart session",
+                        showChevron = true,
+                        onClick = {
+                            android.widget.Toast.makeText(context, if (isVi) "Đang khôi phục kết nối..." else "Recovering connection...", android.widget.Toast.LENGTH_SHORT).show()
+                            GarminManager.recoverConnection(context) {
+                                (context as? android.app.Activity)?.runOnUiThread {
+                                    android.widget.Toast.makeText(context, if (isVi) "Đã khôi phục kết nối thành công!" else "Connection recovered successfully!", android.widget.Toast.LENGTH_SHORT).show()
                                 }
-                            ) {
-                                Text(
-                                    text = if (isVi) "Bật" else "On",
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isActivityRecording) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isActivityRecording) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
                             }
                         }
-                    }
+                    )
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+
+                    AppleSettingsRow(
+                        icon = Icons.Default.Download,
+                        iconTint = palette.green,
+                        title = if (isVi) "Cài ứng dụng trên đồng hồ" else "Install Garmin Watch App",
+                        subtitle = if (isVi) "Mở Connect IQ Store để tải Navigation IQ" else "Download Navigation IQ from Connect IQ Store",
+                        showChevron = true,
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GarminManager.GARMIN_STORE_URL))
+                            context.startActivity(intent)
+                        }
+                    )
                 }
             }
         }
 
-        // Section 2: Android Permissions
+        // Section 2: Permissions
         item {
-            AppleSectionHeader(title = if (isVi) "QUYỀN HỆ THỐNG & DUY TRÌ KẾT NỐI NỀN" else "SYSTEM PERMISSIONS & BACKGROUND RUNTIME")
+            AppleSectionHeader(title = if (isVi) "QUYỀN HỆ THỐNG" else "PERMISSIONS")
             AppleFlatCard {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     AppleSettingsRow(
@@ -2590,11 +3697,11 @@ fun SystemSettingsPage(
                         iconTint = if (isNotificationGranted) palette.green else palette.orange,
                         title = if (isVi) "Quyền đọc thông báo" else "Notification Access",
                         subtitle = if (isNotificationGranted) {
-                            if (isVi) "Đã bật • Đang lắng nghe chỉ đường từ Google Maps"
-                            else "Enabled • Capturing directions from Google Maps"
+                            if (isVi) "Đang lắng nghe chỉ đường từ Google Maps"
+                            else "Capturing directions from Google Maps"
                         } else {
-                            if (isVi) "Chưa cấp quyền • Bấm để mở cài đặt hệ thống"
-                            else "Not granted • Tap to open system settings"
+                            if (isVi) "Chưa cấp quyền • Bấm để mở cài đặt"
+                            else "Not granted • Tap to open settings"
                         },
                         badgeText = if (isNotificationGranted) (if (isVi) "ĐÃ BẬT" else "ENABLED") else (if (isVi) "CẦN BẬT" else "REQUIRED"),
                         badgeColor = if (isNotificationGranted) palette.green else palette.orange,
@@ -2611,11 +3718,11 @@ fun SystemSettingsPage(
                         iconTint = if (isBatteryOptIgnored) palette.green else palette.orange,
                         title = if (isVi) "Chạy nền không hạn chế pin" else "Unrestricted Background Battery",
                         subtitle = if (isBatteryOptIgnored) {
-                            if (isVi) "Đã tắt tối ưu hóa pin • Không bị ngắt khi khóa màn hình"
-                            else "Optimization disabled • Won't sleep when locked"
+                            if (isVi) "Không bị ngắt kết nối khi khóa màn hình"
+                            else "Won't sleep when screen is locked"
                         } else {
-                            if (isVi) "Đang bị giới hạn pin • Bấm để chuyển sang Không hạn chế"
-                            else "Battery restricted • Tap to set Unrestricted"
+                            if (isVi) "Đang bị giới hạn • Bấm để tắt tối ưu pin"
+                            else "Restricted • Tap to disable optimization"
                         },
                         badgeText = if (isBatteryOptIgnored) (if (isVi) "ĐÃ TẮT" else "UNRESTRICTED") else (if (isVi) "CẦN TẮT" else "ACTION NEEDED"),
                         badgeColor = if (isBatteryOptIgnored) palette.green else palette.orange,
@@ -2626,9 +3733,11 @@ fun SystemSettingsPage(
             }
         }
 
-        // Section 3: Supported Sources, Language & App Metadata
+        // Section 3: General & Data
         item {
-            AppleSectionHeader(title = if (isVi) "TƯƠNG THÍCH & THÔNG TIN ỨNG DỤNG" else "COMPATIBILITY & APP INFO")
+            val isHistoryEnabled by TripHistoryManager.isEnabledFlow.collectAsState()
+            val tripHistory by TripHistoryManager.historyFlow.collectAsState()
+            AppleSectionHeader(title = if (isVi) "CHUNG & DỮ LIỆU" else "GENERAL & DATA")
             AppleFlatCard {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     // Language Switcher Row
@@ -2659,32 +3768,33 @@ fun SystemSettingsPage(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column {
                                 Text(
-                                    text = if (isVi) "Ngôn ngữ giao diện" else "Interface Language",
+                                    text = if (isVi) "Ngôn ngữ" else "Language",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = palette.textPrimary
                                 )
                                 Spacer(modifier = Modifier.height(1.dp))
                                 Text(
-                                    text = if (isVi) "Đang dùng Tiếng Việt" else "Currently English (Default)",
+                                    text = if (isVi) "Tiếng Việt" else "English",
                                     fontSize = 12.sp,
                                     color = palette.textSecondary
                                 )
                             }
                         }
 
-                        // Pill selector between EN and VI
                         Row(
                             modifier = Modifier
-                                .background(palette.pillTrack, RoundedCornerShape(10.dp))
+                                .background(palette.pillTrack, CircleShape)
                                 .padding(2.dp)
                         ) {
                             AppLanguage.entries.forEach { lang ->
                                 val isSelected = currentLanguage == lang
                                 Surface(
-                                    shape = RoundedCornerShape(8.dp),
+                                    shape = CircleShape,
                                     color = if (isSelected) palette.pillThumb else Color.Transparent,
-                                    modifier = Modifier.clickable { onSelectLanguage(lang) }
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { onSelectLanguage(lang) }
                                 ) {
                                     Text(
                                         text = lang.name,
@@ -2700,70 +3810,79 @@ fun SystemSettingsPage(
 
                     HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
 
-                    AppleSettingsRow(
-                        icon = Icons.Default.BluetoothConnected,
-                        iconTint = palette.textSecondary,
-                        title = "Watch App UUID",
-                        subtitle = "${selectedChannel.id} (${selectedChannel.label})"
-                    )
-
-                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-
-                    AppleSettingsRow(
-                        icon = Icons.Default.Code,
-                        iconTint = palette.blue,
-                        title = if (isVi) "Mã nguồn mở GitHub" else "Open Source on GitHub",
-                        subtitle = "dangphuc2470/NavigationIQ",
-                        showChevron = true,
-                        onClick = {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GarminManager.GITHUB_REPO_URL))
-                            context.startActivity(intent)
+                    // Appearance (Light / Dark Mode) Row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .background(palette.blue.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isDarkTheme) Icons.Default.DarkMode else Icons.Default.LightMode,
+                                    contentDescription = null,
+                                    tint = palette.blue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = if (isVi) "Giao diện" else "Appearance",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Spacer(modifier = Modifier.height(1.dp))
+                                Text(
+                                    text = if (isDarkTheme) (if (isVi) "Chế độ tối" else "Dark mode") else (if (isVi) "Chế độ sáng" else "Light mode"),
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
                         }
-                    )
 
-                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-
-                    var isCheckingUpdate by remember { mutableStateOf(false) }
-                    val settingsScope = rememberCoroutineScope()
-                    AppleSettingsRow(
-                        icon = Icons.Default.Refresh,
-                        iconTint = palette.blue,
-                        title = if (isVi) "Kiểm tra bản cập nhật mới" else "Check for Updates",
-                        subtitle = if (isVi) "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME}" else "Current version: v${BuildConfig.VERSION_NAME}",
-                        badgeText = if (isCheckingUpdate) (if (isVi) "ĐANG KIỂM TRA" else "CHECKING") else null,
-                        badgeColor = palette.blue,
-                        showChevron = true,
-                        onClick = {
-                            if (!isCheckingUpdate) {
-                                settingsScope.launch {
-                                    isCheckingUpdate = true
-                                    val info = UpdateChecker.checkForUpdate(context, isManualCheck = true)
-                                    isCheckingUpdate = false
-                                    if (info != null) {
-                                        onTriggerUpdate(info)
-                                    } else {
-                                        android.widget.Toast.makeText(
-                                            context,
-                                            if (isVi) "Bạn đang ở phiên bản mới nhất (v${BuildConfig.VERSION_NAME})"
-                                            else "You are on the latest version (v${BuildConfig.VERSION_NAME})",
-                                            android.widget.Toast.LENGTH_SHORT
-                                        ).show()
-                                    }
+                        Row(
+                            modifier = Modifier
+                                .background(palette.pillTrack, CircleShape)
+                                .padding(2.dp)
+                        ) {
+                            listOf(false to (if (isVi) "Sáng" else "Light"), true to (if (isVi) "Tối" else "Dark")).forEach { (darkOption, label) ->
+                                val isSelected = isDarkTheme == darkOption
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isSelected) palette.pillThumb else Color.Transparent,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            if (isDarkTheme != darkOption) onToggleTheme()
+                                        }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
                         }
-                    )
-                }
-            }
-        }
+                    }
 
-        // Section 4: Trip History (Local & Private)
-        item {
-            val isHistoryEnabled by TripHistoryManager.isEnabledFlow.collectAsState()
-            val tripHistory by TripHistoryManager.historyFlow.collectAsState()
-            AppleSectionHeader(title = if (isVi) "LỊCH SỬ CHUYẾN ĐI (RIÊNG TƯ)" else "TRIP HISTORY (LOCAL & PRIVATE)")
-            AppleFlatCard {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+
+                    // Save Trip History Row
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2799,9 +3918,9 @@ fun SystemSettingsPage(
                                 Spacer(modifier = Modifier.height(1.dp))
                                 Text(
                                     text = if (isHistoryEnabled) {
-                                        if (isVi) "Đang bật • Tự động ghi lại khi đến nơi" else "Enabled • Automatically logs on arrival"
+                                        if (isVi) "Tự động lưu cục bộ khi đến nơi" else "Auto-saved locally on arrival"
                                     } else {
-                                        if (isVi) "Đang tắt (Mặc định) • Không lưu lịch sử" else "Disabled (Default) • History not recorded"
+                                        if (isVi) "Đang tắt ghi chuyến đi mới" else "New trip recording is paused"
                                     },
                                     fontSize = 12.sp,
                                     color = palette.textSecondary
@@ -2809,117 +3928,314 @@ fun SystemSettingsPage(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier
-                                .background(palette.pillTrack, RoundedCornerShape(10.dp))
-                                .padding(2.dp)
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (!isHistoryEnabled) palette.pillThumb else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    if (isHistoryEnabled) TripHistoryManager.setHistoryEnabled(context, false)
+                        Switch(
+                            checked = isHistoryEnabled,
+                            onCheckedChange = { enabled ->
+                                TripHistoryManager.setHistoryEnabled(context, enabled)
+                            },
+                            thumbContent = if (isHistoryEnabled) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                                    )
                                 }
-                            ) {
-                                Text(
-                                    text = if (isVi) "Tắt" else "Off",
-                                    fontSize = 11.sp,
-                                    fontWeight = if (!isHistoryEnabled) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (!isHistoryEnabled) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isHistoryEnabled) palette.pillThumb else Color.Transparent,
-                                modifier = Modifier.clickable {
-                                    if (!isHistoryEnabled) TripHistoryManager.setHistoryEnabled(context, true)
-                                }
-                            ) {
-                                Text(
-                                    text = if (isVi) "Bật" else "On",
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isHistoryEnabled) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isHistoryEnabled) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
-                            }
-                        }
+                            } else null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = palette.blue,
+                                checkedIconColor = palette.blue,
+                                uncheckedThumbColor = palette.textSecondary,
+                                uncheckedTrackColor = palette.pillTrack,
+                                uncheckedBorderColor = Color.Transparent
+                            )
+                        )
                     }
 
                     if (tripHistory.isNotEmpty()) {
                         HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
                         AppleSettingsRow(
                             icon = Icons.Default.Close,
-                            iconTint = palette.orange,
+                            iconTint = palette.green,
                             title = if (isVi) "Xóa toàn bộ lịch sử" else "Clear All History",
                             subtitle = if (isVi) "Đang lưu ${tripHistory.size} chuyến đi trên máy" else "Storing ${tripHistory.size} trips on device",
                             showChevron = false,
-                            onClick = {
-                                TripHistoryManager.clearHistory(context)
-                                android.widget.Toast.makeText(
-                                    context,
-                                    if (isVi) "Đã xóa toàn bộ lịch sử chuyến đi" else "Trip history cleared",
-                                    android.widget.Toast.LENGTH_SHORT
-                                ).show()
-                            }
+                            onClick = { showConfirmClearHistory = true }
                         )
                     }
                 }
             }
         }
 
-        // Section 5: Route Simulation (Tester & Dev)
-        if (onSendSimulation != null) item {
-            AppleSectionHeader(title = if (isVi) "MÔ PHỎNG LỘ TRÌNH (TESTER & DEV)" else "ROUTE SIMULATION (TESTER & DEV)")
+        // Section 4: About
+        item {
+            AppleSectionHeader(title = if (isVi) "THÔNG TIN ỨNG DỤNG" else "ABOUT")
             AppleFlatCard {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    QuickSimulationPresets.forEachIndexed { index, preset ->
-                        if (index > 0) HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
-                        val routeIcon = when (index) {
-                            0 -> Icons.Default.TurnRight
-                            1 -> Icons.Default.ArrowUpward
-                            2 -> Icons.Default.Route
-                            else -> Icons.Default.Check
-                        }
-                        val routeTitle = if (isVi) {
-                            listOf("Nội đô", "Cao tốc", "Vòng xuyến", "Đến nơi")[index]
-                        } else {
-                            listOf("City route", "Highway route", "Roundabout", "Arrival")[index]
-                        }
-                        AppleSettingsRow(
-                            icon = routeIcon,
-                            iconTint = palette.blue,
-                            title = routeTitle,
-                            subtitle = if (isVi) preset.subtitleVi else preset.subtitleEn,
-                            showChevron = true,
-                            onClick = {
-                                if (index == 3) {
-                                    val mockSummary = com.phucdnh.navigationiq.model.TripSummary(
-                                        destination = "Lotte Mart",
-                                        duration = "22m",
-                                        distance = "8.4 km",
-                                        avgSpeed = "26 km/h",
-                                        startTime = "17:23",
-                                        endTime = "17:45"
-                                    )
-                                    com.phucdnh.navigationiq.service.NavNotificationService.setSimulatedTripSummary(mockSummary)
-                                    com.phucdnh.navigationiq.garmin.GarminManager.sendNavigationArrived(context, mockSummary)
+                    var isCheckingUpdate by remember { mutableStateOf(false) }
+                    val settingsScope = rememberCoroutineScope()
+                    AppleSettingsRow(
+                        icon = Icons.Default.Refresh,
+                        iconTint = palette.blue,
+                        title = if (isVi) "Kiểm tra cập nhật" else "Check for Updates",
+                        subtitle = if (isVi) "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME}" else "Current version: v${BuildConfig.VERSION_NAME}",
+                        badgeText = if (isCheckingUpdate) (if (isVi) "ĐANG KIỂM TRA" else "CHECKING") else null,
+                        badgeColor = palette.blue,
+                        showChevron = true,
+                        onClick = {
+                            if (!isCheckingUpdate) {
+                                settingsScope.launch {
+                                    isCheckingUpdate = true
+                                    val info = UpdateChecker.checkForUpdate(context, isManualCheck = true)
+                                    isCheckingUpdate = false
+                                    if (info != null) {
+                                        onTriggerUpdate(info)
+                                    } else {
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            if (isVi) "Bạn đang ở phiên bản mới nhất (v${BuildConfig.VERSION_NAME})"
+                                            else "You are on the latest version (v${BuildConfig.VERSION_NAME})",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
                                 }
-                                onSendSimulation(
-                                    NavigationInfo(
-                                        isPublicTransport = true,
-                                        units = "km",
-                                        eta = preset.eta,
-                                        length = preset.length,
-                                        duration = preset.duration,
-                                        distance = preset.distance,
-                                        signs = if (isVi) preset.signsVi else preset.signsEn,
-                                        progress = preset.progress
-                                    )
+                            }
+                        }
+                    )
+
+                    if (!isInstalledFromPlayStore) {
+                        HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+                        AppleSettingsRow(
+                            icon = Icons.Default.Verified,
+                            iconRes = R.drawable.ic_store,
+                            iconTint = palette.green,
+                            title = if (isVi) "Đã có mặt trên Google Play" else "Now on Google Play",
+                            subtitle = if (isVi) "Cài qua CH Play để nhận cập nhật tự động" else "Install from Play Store for automatic updates",
+                            showChevron = true,
+                            onClick = onOpenTesterInvite
+                        )
+                    }
+
+                    HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+
+                    AppleSettingsRow(
+                        icon = Icons.Default.Code,
+                        iconTint = palette.blue,
+                        title = if (isVi) "Mã nguồn mở GitHub" else "Open Source on GitHub",
+                        subtitle = "dangphuc2470/NavigationIQ",
+                        showChevron = true,
+                        onClick = {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(GarminManager.GITHUB_REPO_URL))
+                            context.startActivity(intent)
+                        }
+                    )
+                }
+            }
+        }
+
+        // Section 5: Testing & Channel (Default Off)
+        item {
+            AppleSectionHeader(title = if (isVi) "KIỂM THỬ & PHÁT TRIỂN" else "TESTING & DEVELOPER")
+            AppleFlatCard {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    // Master toggle row (Default Off)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .background((if (showDevSettings) palette.green else palette.textSecondary).copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Tune,
+                                    contentDescription = null,
+                                    tint = if (showDevSettings) palette.green else palette.textSecondary,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.padding(end = 8.dp)) {
+                                Text(
+                                    text = if (isVi) "Tùy chọn kiểm thử" else "Testing Options",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary
+                                )
+                                Spacer(modifier = Modifier.height(1.dp))
+                                Text(
+                                    text = if (isVi) "Kênh Beta và mô phỏng lộ trình" else "Beta channel and route simulation",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = showDevSettings,
+                            onCheckedChange = { enabled ->
+                                showDevSettings = enabled
+                                settingsPrefs.edit().putBoolean("show_dev_settings", enabled).apply()
+                            },
+                            thumbContent = if (showDevSettings) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize)
+                                    )
+                                }
+                            } else null,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = palette.green,
+                                checkedIconColor = palette.green,
+                                uncheckedThumbColor = palette.textSecondary,
+                                uncheckedTrackColor = palette.pillTrack,
+                                uncheckedBorderColor = Color.Transparent
+                            )
                         )
+                    }
+
+                    if (showDevSettings) {
+                        HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+
+                        // Watch App Target Channel Selector (Release vs Beta)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .background((if (selectedChannel == GarminManager.WatchAppChannel.BETA) palette.green else palette.blue).copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.BluetoothConnected,
+                                        contentDescription = null,
+                                        tint = if (selectedChannel == GarminManager.WatchAppChannel.BETA) palette.green else palette.blue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.padding(end = 8.dp)) {
+                                    Text(
+                                        text = if (isVi) "Kênh app đồng hồ" else "Watch App Channel",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(1.dp))
+                                    Text(
+                                        text = "${selectedChannel.label} • ${selectedChannel.id.take(8)}...",
+                                        fontSize = 12.sp,
+                                        color = palette.textSecondary
+                                    )
+                                }
+                            }
+
+                            Row(
+                                modifier = Modifier
+                                    .background(palette.pillTrack, CircleShape)
+                                    .padding(2.dp)
+                            ) {
+                                GarminManager.WatchAppChannel.entries.forEach { ch ->
+                                    val isSelected = selectedChannel == ch
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isSelected) palette.pillThumb else Color.Transparent,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable {
+                                            if (!isSelected) {
+                                                GarminManager.setWatchAppChannel(context, ch)
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    if (isVi) "Đã chọn kênh: ${ch.label}" else "Selected: ${ch.label}",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = ch.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isSelected) (if (palette.isDark) palette.bg else Color.White) else palette.textSecondary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (onSendSimulation != null) {
+                            QuickSimulationPresets.forEachIndexed { index, preset ->
+                                HorizontalDivider(modifier = Modifier.padding(start = 58.dp), thickness = 0.5.dp, color = palette.separator)
+                                val routeIcon = when (index) {
+                                    0 -> Icons.Default.TurnRight
+                                    1 -> Icons.Default.ArrowUpward
+                                    2 -> Icons.Default.Route
+                                    else -> Icons.Default.Check
+                                }
+                                val routeTitle = if (isVi) {
+                                    listOf("Mô phỏng: Nội đô", "Mô phỏng: Cao tốc", "Mô phỏng: Vòng xuyến", "Mô phỏng: Đến nơi")[index]
+                                } else {
+                                    listOf("Sim: City route", "Sim: Highway route", "Sim: Roundabout", "Sim: Arrival")[index]
+                                }
+                                AppleSettingsRow(
+                                    icon = routeIcon,
+                                    iconTint = palette.blue,
+                                    title = routeTitle,
+                                    subtitle = if (isVi) preset.subtitleVi else preset.subtitleEn,
+                                    showChevron = true,
+                                    onClick = {
+                                        if (index == 3) {
+                                            val mockSummary = com.phucdnh.navigationiq.model.TripSummary(
+                                                destination = "Lotte Mart",
+                                                duration = "22m",
+                                                distance = "8.4 km",
+                                                avgSpeed = "26 km/h",
+                                                startTime = "17:23",
+                                                endTime = "17:45"
+                                            )
+                                            com.phucdnh.navigationiq.service.NavNotificationService.setSimulatedTripSummary(mockSummary)
+                                            com.phucdnh.navigationiq.garmin.GarminManager.sendNavigationArrived(context, mockSummary)
+                                        }
+                                        onSendSimulation(
+                                            NavigationInfo(
+                                                isPublicTransport = true,
+                                                units = "km",
+                                                eta = preset.eta,
+                                                length = preset.length,
+                                                duration = preset.duration,
+                                                distance = preset.distance,
+                                                signs = if (isVi) preset.signsVi else preset.signsEn,
+                                                progress = preset.progress
+                                            )
+                                        )
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -2936,6 +4252,7 @@ private fun AppleSettingsRow(
     badgeText: String? = null,
     badgeColor: Color = IosBlue,
     showChevron: Boolean = false,
+    iconRes: Int? = null,
     onClick: (() -> Unit)? = null
 ) {
     val palette = LocalApplePalette.current
@@ -2965,12 +4282,20 @@ private fun AppleSettingsRow(
                     .background(iconTint.copy(alpha = 0.14f), RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp)
-                )
+                if (iconRes != null) {
+                    Image(
+                        painter = androidx.compose.ui.res.painterResource(id = iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                } else {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(12.dp))
             Column {
@@ -3090,14 +4415,14 @@ fun ConsoleLogPage(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .background(palette.pillTrack, RoundedCornerShape(10.dp))
+                            .background(palette.pillTrack, CircleShape)
                             .padding(3.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         LogFilter.entries.forEach { filter ->
                             val isSelected = (selectedFilter == filter)
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
+                                shape = CircleShape,
                                 color = if (isSelected) palette.pillThumb else Color.Transparent,
                                 modifier = Modifier
                                     .weight(1f)
@@ -3283,6 +4608,78 @@ fun ClickableLinkText(
 }
 
 @Composable
+private fun CompactAlertDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(28.dp),
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    titleContentColor: Color = MaterialTheme.colorScheme.onSurface,
+    textContentColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    tonalElevation: androidx.compose.ui.unit.Dp = 6.dp
+) {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismissRequest) {
+        Surface(
+            shape = shape,
+            color = containerColor,
+            tonalElevation = tonalElevation,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = 14.dp)
+            ) {
+                if (icon != null) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        icon()
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+                if (title != null) {
+                    CompositionLocalProvider(LocalContentColor provides titleContentColor) {
+                        ProvideTextStyle(
+                            value = MaterialTheme.typography.headlineSmall.copy(
+                                fontSize = 19.sp,
+                                lineHeight = 25.sp
+                            )
+                        ) {
+                            title()
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+                if (text != null) {
+                    CompositionLocalProvider(LocalContentColor provides textContentColor) {
+                        ProvideTextStyle(value = MaterialTheme.typography.bodyMedium) {
+                            text()
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (dismissButton != null) {
+                        dismissButton()
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    confirmButton()
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun UpdateDialog(
     updateInfo: AppUpdateInfo,
     isVi: Boolean,
@@ -3291,7 +4688,7 @@ fun UpdateDialog(
     onUpdateNow: () -> Unit
 ) {
     val palette = LocalApplePalette.current
-    AlertDialog(
+    CompactAlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
         containerColor = palette.card,
@@ -3415,10 +4812,9 @@ fun TesterInviteDialog(
     val palette = LocalApplePalette.current
     val uriHandler = LocalUriHandler.current
 
-    val googleGroupUrl = "https://groups.google.com/g/navigation-iq-testers"
-    val playStoreOptInUrl = "https://play.google.com/apps/testing/com.phucdnh.navigationiq"
+    val playStoreUrl = "https://play.google.com/store/apps/details?id=com.phucdnh.navigationiq"
 
-    AlertDialog(
+    CompactAlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(28.dp),
         containerColor = palette.card,
@@ -3427,20 +4823,19 @@ fun TesterInviteDialog(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .background(palette.blue.copy(alpha = 0.12f), CircleShape),
+                    .background(palette.green.copy(alpha = 0.12f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.Science,
+                Image(
+                    painter = androidx.compose.ui.res.painterResource(id = R.drawable.ic_store),
                     contentDescription = null,
-                    tint = palette.blue,
                     modifier = Modifier.size(26.dp)
                 )
             }
         },
         title = {
             Text(
-                text = if (isVi) "Tham gia thử nghiệm Google Play" else "Join Google Play Testing",
+                text = if (isVi) "Đã có mặt trên Google Play" else "Now on Google Play",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = palette.textPrimary,
@@ -3449,183 +4844,59 @@ fun TesterInviteDialog(
             )
         },
         text = {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = if (isVi)
-                        "Navigation IQ đang trong giai đoạn thử nghiệm kín 14 ngày trên Google Play. Tham gia để nhận cập nhật tự động mượt mà trực tiếp từ CH Play!"
-                    else
-                        "Navigation IQ is currently in 14-day closed testing on Google Play. Join our testing group to receive seamless automatic updates directly from the Play Store!",
-                    fontSize = 12.sp,
-                    color = palette.textSecondary,
-                    lineHeight = 17.sp
-                )
-
-                // Step 1 Button
-                Surface(
-                    onClick = {
-                        try {
-                            uriHandler.openUri(googleGroupUrl)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    },
-                    color = palette.bg,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(0.8.dp, palette.separator)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(palette.blue.copy(alpha = 0.12f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "1",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.blue
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isVi) "Tham gia Google Group" else "Join Google Group",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = if (isVi) "Bắt buộc tham gia nhóm trước" else "Required first step",
-                                fontSize = 11.sp,
-                                color = palette.textSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.OpenInNew,
-                            contentDescription = null,
-                            tint = palette.blue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Step 2 Button
-                Surface(
-                    onClick = {
-                        try {
-                            uriHandler.openUri(playStoreOptInUrl)
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    },
-                    color = palette.bg,
-                    shape = RoundedCornerShape(16.dp),
-                    border = BorderStroke(0.8.dp, palette.separator)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .background(palette.green.copy(alpha = 0.12f), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "2",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.green
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isVi) "Nhận quyền tải trên Google Play" else "Opt-in on Google Play",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.textPrimary
-                            )
-                            Text(
-                                text = if (isVi) "Tải/cập nhật qua CH Play" else "Install & update via Play Store",
-                                fontSize = 11.sp,
-                                color = palette.textSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.Default.OpenInNew,
-                            contentDescription = null,
-                            tint = palette.green,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Propagation note
-                Surface(
-                    color = if (palette.isDark) Color(0xFF2C2216) else Color(0xFFFFF8EE),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(0.8.dp, palette.orange.copy(alpha = 0.35f))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = palette.orange,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isVi)
-                                "Sau khi tham gia nhóm (Bước 1), Google Play có thể mất 5 - 10 phút để cập nhật quyền truy cập. Nếu Bước 2 báo 'Không tìm thấy ứng dụng', bạn đợi vài phút rồi bấm lại nhé."
-                            else
-                                "Google Play may take 5–10 minutes to sync access after Step 1. If Step 2 says 'App not available', please wait a few minutes and try again.",
-                            fontSize = 11.sp,
-                            color = if (palette.isDark) Color(0xFFFFD8A8) else Color(0xFF8A5300),
-                            lineHeight = 15.sp
-                        )
-                    }
-                }
-
-                Text(
-                    text = if (isVi)
-                        "Lưu ý: Bắt buộc dùng cùng tài khoản Google trên CH Play khi tham gia nhóm."
-                    else
-                        "Note: Use the same Google account as your Google Play Store to join.",
-                    fontSize = 10.sp,
-                    color = palette.textTertiary,
-                    lineHeight = 14.sp
-                )
-            }
+            Text(
+                text = if (isVi)
+                    "Navigation IQ đã chính thức phát hành trên Google Play! Bạn có thể cài đặt từ CH Play để nhận các bản cập nhật tự động mượt mà hơn."
+                else
+                    "Navigation IQ is now officially available on Google Play! Install from the Play Store to receive seamless automatic updates.",
+                fontSize = 13.sp,
+                color = palette.textSecondary,
+                lineHeight = 18.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
         },
         confirmButton = {
-            TextButton(
-                onClick = onDismiss,
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = palette.blue
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (isVi) "Đã hiểu / Để sau" else "Got it / Later",
-                    fontWeight = FontWeight.Bold
-                )
+                TextButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = palette.textSecondary
+                    )
+                ) {
+                    Text(
+                        text = if (isVi) "Bỏ qua" else "Ignore",
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(8.dp))
+
+                Button(
+                    onClick = {
+                        try {
+                            uriHandler.openUri(playStoreUrl)
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        }
+                        onDismiss()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.green,
+                        contentColor = if (palette.isDark) palette.bg else Color.White
+                    )
+                ) {
+                    Text(
+                        text = if (isVi) "Mở" else "Open",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         },
         dismissButton = null

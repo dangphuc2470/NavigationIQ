@@ -12,5 +12,9 @@ data class TripSummary(
     val avgSpeed: String,
     val startTime: String = "",
     val endTime: String = "",
-    val timestamp: Long = System.currentTimeMillis()
+    val timestamp: Long = System.currentTimeMillis(),
+    val vehicle: String = "motorbike",
+    val scenery: String = "city",
+    val note: String = "",
+    val isLocked: Boolean = false
 ) : Serializable

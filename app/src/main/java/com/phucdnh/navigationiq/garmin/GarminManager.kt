@@ -113,6 +113,18 @@ object GarminManager {
     val watchDrainRateFlow = _watchDrainRate.asStateFlow()
 
     private val _isActivityRecording = MutableStateFlow(false)
+
+    private var isDemoSeeded = false
+
+    fun seedDemoWatch() {
+        isDemoSeeded = true
+        _isWatchFound.value = true
+        _isHeartbeatLive.value = true
+        _watchName.value = "Venu X1"
+        _watchBattery.value = 88f
+        _watchDrainRate.value = 1.2f
+        _sentCount.value = 142
+    }
     val isActivityRecordingFlow = _isActivityRecording.asStateFlow()
 
     private var lastWatchRxTime = 0L
@@ -209,6 +221,7 @@ object GarminManager {
                         addLog("Garmin SDK ready ($connectType)")
                         isSdkInitializing = false
                         isSdkReady = true
+                        if (isDemoSeeded) return
                         loadDevices(context)
                         startHeartbeatMonitor()
                         onReady?.invoke()
@@ -222,6 +235,7 @@ object GarminManager {
                         addLog("SDK shut down")
                         isSdkInitializing = false
                         isSdkReady = false
+                        if (isDemoSeeded) return
                         _isWatchFound.value = false
                         _isHeartbeatLive.value = false
                     }
@@ -289,6 +303,7 @@ object GarminManager {
 
     fun loadDevices(context: Context) {
         appContext = context.applicationContext
+        if (isDemoSeeded) return
         val ciq = connectIQ ?: return
         try {
             devices = getSafeKnownDevices()
