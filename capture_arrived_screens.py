@@ -212,8 +212,39 @@ def main():
         sim_proc = subprocess.Popen([sim_exe], cwd=sdk_bin, env=env)
         time.sleep(3.5)
 
-        app_proc = subprocess.Popen(['cmd', '/c', monkeydo_bat, prg, dev_id], cwd=garmin_app, env=env)
-        time.sleep(4.0)
+        # Uncheck "Launch in Glance Mode" (ID 6193) if currently checked so main view opens directly
+        sim_hwnd = None
+        def find_sim(hwnd, _):
+            nonlocal sim_hwnd
+            pid = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == sim_proc.pid and user32.IsWindowVisible(hwnd):
+                buf = ctypes.create_unicode_buffer(256)
+                user32.GetWindowTextW(hwnd, buf, 256)
+                if 'CIQ Simulator' in buf.value:
+                    sim_hwnd = hwnd
+            return True
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+        WM_COMMAND = 0x0111
+        user32.EnumWindows(WNDENUMPROC(find_sim), 0)
+        if sim_hwnd:
+            # Switch radio option to "Launch in Normal Mode" (ID 6192) so main view opens directly
+            user32.PostMessageW(sim_hwnd, WM_COMMAND, 6192, 0)
+            time.sleep(0.5)
+
+        java_exe = os.path.join(java_bin, 'java.exe')
+        jar = os.path.join(sdk_bin, 'monkeybrains.jar')
+        shell_exe = os.path.join(sdk_bin, 'shell.exe')
+        cmd = [
+            java_exe,
+            '-classpath', jar,
+            'com.garmin.monkeybrains.monkeydodeux.MonkeyDoDeux',
+            '-f', prg,
+            '-d', dev_id,
+            '-s', shell_exe
+        ]
+        app_proc = subprocess.Popen(cmd, env=env)
+        time.sleep(5.0)
 
         capture_sim_screenshot(sim_proc, d['out_png'])
 

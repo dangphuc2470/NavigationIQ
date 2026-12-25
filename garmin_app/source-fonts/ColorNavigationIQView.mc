@@ -330,12 +330,22 @@ class ColorNavigationIQView extends NavigationIQView {
 
         // Checkmark inside Pod
         dc.setColor(COLOR_THEME_GREEN_ACCENT, Graphics.COLOR_TRANSPARENT);
-        dc.setPenWidth(3);
         var cScale = podR.toFloat() / 32.0;
+        var penW = isSmall ? 4 : (5 * cScale).toNumber();
+        if (penW < 4) { penW = 4; }
+        dc.setPenWidth(penW);
         var cMidX = cx - (2 * cScale).toNumber();
         var cMidY = podY + (8 * cScale).toNumber();
-        dc.drawLine(cMidX - (9 * cScale).toNumber(), cMidY - (9 * cScale).toNumber(), cMidX, cMidY);
-        dc.drawLine(cMidX, cMidY, cMidX + (15 * cScale).toNumber(), cMidY - (16 * cScale).toNumber());
+        var cX1 = cMidX - (9 * cScale).toNumber();
+        var cY1 = cMidY - (9 * cScale).toNumber();
+        var cX3 = cMidX + (15 * cScale).toNumber();
+        var cY3 = cMidY - (16 * cScale).toNumber();
+        dc.drawLine(cX1, cY1, cMidX, cMidY);
+        dc.drawLine(cMidX, cMidY, cX3, cY3);
+        var capR = (penW - 1) / 2.0;
+        dc.fillCircle(cX1, cY1, capR);
+        dc.fillCircle(cMidX, cMidY, capR);
+        dc.fillCircle(cX3, cY3, capR);
 
         // 4. Headline & High-Glance Street Address
         // Subtitle: "Destination Reached" in crisp readable silver (matches Init "Waiting for navigation")
