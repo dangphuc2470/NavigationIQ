@@ -34,9 +34,9 @@ CONFIGS = {
         "app_id": "e24767ea-b254-4f25-9391-ff4c409a037c",
         "app_name": "Navigation IQ Beta",
         "is_beta": True,
-        "version_str": "v1.0.20 Beta",
-        "manifest_version": "1.0.20",
-        "output_iq": os.path.join(BIN_DIR, "NavigationIQ_Beta_v1.0.20.iq"),
+        "version_str": "v1.0.21 Beta",
+        "manifest_version": "1.0.21",
+        "output_iq": os.path.join(BIN_DIR, "NavigationIQ_Beta_v1.0.21.iq"),
         "description": "Garmin Connect IQ Store - Beta Testers Channel",
     },
     "release": {
@@ -44,9 +44,9 @@ CONFIGS = {
         "app_id": "0da65dc3-6e66-4072-bd03-802b2b9c3807",
         "app_name": "Navigation IQ",
         "is_beta": False,
-        "version_str": "v1.0.8",
-        "manifest_version": "1.0.8",
-        "output_iq": os.path.join(BIN_DIR, "NavigationIQ_Release_v1.0.8.iq"),
+        "version_str": "v1.1.0",
+        "manifest_version": "1.1.0",
+        "output_iq": os.path.join(BIN_DIR, "NavigationIQ_Release_v1.1.0.iq"),
         "description": "Garmin Connect IQ Store - Production Channel",
     }
 }
